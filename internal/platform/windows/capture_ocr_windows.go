@@ -217,15 +217,25 @@ func (w *winOCRWorker) ensureStartedLocked() error {
 	return nil
 }
 
-func (w *winOCRWorker) recognizeBMP(bmpPath, langTag string) ([]winOCRBoxJSON, error) {
+func (w *winOCRWorker) recognizeBGRA(ctx context.Context, bgra []byte, width, height int, langTag string) ([]winOCRBoxJSON, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	// Skip writing BMP and invoking OCR if the caller already released the hotkey while waiting.
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 
 	if err := w.ensureStartedLocked(); err != nil {
 		return nil, err
 	}
 
-	payload, err := json.Marshal(winOCRRequest{Path: bmpPath, Lang: langTag})
+	// Write temp BMP strictly inside w.mu so PowerShell never collides with a concurrent overwrite.
+	if err := writeBMP32(w.tempBMP, bgra, width, height); err != nil {
+		return nil, fmt.Errorf("寫入暫存截圖失敗: %w", err)
+	}
+
+	payload, err := json.Marshal(winOCRRequest{Path: w.tempBMP, Lang: langTag})
 	if err != nil {
 		return nil, err
 	}
@@ -503,17 +513,13 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string) (*pla
 		return nil, ctx.Err()
 	}
 
-	if err := writeBMP32(h.ocrWorker.tempBMP, bgra, w, hPx); err != nil {
-		return out, fmt.Errorf("寫入暫存截圖失敗: %w", err)
-	}
-
 	type ocrRes struct {
 		boxes []winOCRBoxJSON
 		err   error
 	}
 	ch := make(chan ocrRes, 1)
 	go func() {
-		boxes, err := h.ocrWorker.recognizeBMP(h.ocrWorker.tempBMP, mapWinOCRLang(sourceLang))
+		boxes, err := h.ocrWorker.recognizeBGRA(ctx, bgra, w, hPx, mapWinOCRLang(sourceLang))
 		ch <- ocrRes{boxes: boxes, err: err}
 	}()
 

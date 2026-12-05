@@ -15,15 +15,19 @@ import (
 	"game-translator/internal/platform"
 )
 
+const defaultHoldDebounce = 60 * time.Millisecond
+
 // Pipeline orchestrates the hold-to-translate lifecycle with progressive streaming overlay updates:
-// KeyDown -> Instant status -> Capture & OCR -> Group -> Paint cached -> Stream translate -> Render incrementally
+// KeyDown -> 60ms debounce -> Single-slot Capture & OCR -> Group -> Paint cached -> Stream translate -> Render
 // KeyUp   -> Cancel in-flight task immediately & Hide Overlay
 type Pipeline struct {
-	state      *config.State
-	ocr        platform.ScreenOCR
-	translator platform.Translator
-	overlay    platform.OverlayRenderer
-	cache      *LRUCache
+	state        *config.State
+	ocr          platform.ScreenOCR
+	translator   platform.Translator
+	overlay      platform.OverlayRenderer
+	cache        *LRUCache
+	holdDebounce time.Duration
+	ocrSem       chan struct{} // Strictly 1 active OCR capture at a time; cancelled taps drop immediately.
 
 	mu       sync.Mutex
 	active   bool
@@ -38,11 +42,13 @@ func NewPipeline(
 	overlay platform.OverlayRenderer,
 ) *Pipeline {
 	return &Pipeline{
-		state:      state,
-		ocr:        ocr,
-		translator: translator,
-		overlay:    overlay,
-		cache:      NewPersistentLRUCache(DefaultCachePath(), DefaultCacheCapacity, DefaultCacheMaxBytes, DefaultCacheTTL),
+		state:        state,
+		ocr:          ocr,
+		translator:   translator,
+		overlay:      overlay,
+		cache:        NewPersistentLRUCache(DefaultCachePath(), DefaultCacheCapacity, DefaultCacheMaxBytes, DefaultCacheTTL),
+		holdDebounce: defaultHoldDebounce,
+		ocrSem:       make(chan struct{}, 1),
 	}
 }
 
@@ -67,9 +73,10 @@ func (p *Pipeline) StartHold() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	p.cancelFn = cancel
+	debounce := p.holdDebounce
 	p.mu.Unlock()
 
-	go p.execute(ctx, myRunID, 0)
+	go p.execute(ctx, myRunID, 0, debounce)
 }
 
 func (p *Pipeline) EndHold() {
@@ -97,7 +104,7 @@ func (p *Pipeline) RunTimedPreview(duration time.Duration) {
 	p.cancelFn = cancel
 	p.mu.Unlock()
 
-	go p.execute(ctx, myRunID, duration)
+	go p.execute(ctx, myRunID, duration, 0)
 }
 
 func (p *Pipeline) isStillCurrent(myRunID uint64) bool {
@@ -106,18 +113,45 @@ func (p *Pipeline) isStillCurrent(myRunID uint64) bool {
 	return p.active && p.runID == myRunID
 }
 
-func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter time.Duration) {
+func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter, debounce time.Duration) {
+	// Debounce accidental ultra-short key taps so we don't fire unnecessary captures.
+	if debounce > 0 {
+		timer := time.NewTimer(debounce)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if !p.isStillCurrent(myRunID) {
+			return
+		}
+	}
+
 	startTime := time.Now()
 	srcLang, dstLang := p.state.GetLanguages()
 
-	// Immediate visual feedback (overlay has NSWindowSharingNone so it won't pollute the screenshot).
+	// Immediate visual feedback (overlay has NSWindowSharingNone / WDA_EXCLUDEFROMCAPTURE so it won't pollute screenshots).
 	display := p.ocr.ActiveDisplay()
 	if display.Width > 0 && display.Height > 0 {
 		p.overlay.ShowStatus(display, fmt.Sprintf("正在掃描畫面（%s → %s）...", srcLang, dstLang))
 	}
 
+	// Single-slot OCR gate: never pile up concurrent OCR jobs during rapid key spamming.
+	// Cancelled intermediate presses drop immediately here without running OCR.
+	select {
+	case p.ocrSem <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	if !p.isStillCurrent(myRunID) {
+		<-p.ocrSem
+		return
+	}
+
 	// Step 1: Capture active display & run local OCR.
 	captureRes, err := p.ocr.CaptureAndRecognize(ctx, srcLang)
+	<-p.ocrSem
 	if err != nil {
 		if errors.Is(err, context.Canceled) || !p.isStillCurrent(myRunID) {
 			return
