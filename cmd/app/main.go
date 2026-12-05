@@ -44,6 +44,12 @@ func main() {
 	pipeline := core.NewPipeline(state, host, translator, host)
 	defer pipeline.Close()
 
+	triggerManualUpdate := startAutoUpdater(host, host, host, pipeline, func() {
+		pipeline.EndHold()
+		pipeline.Close()
+		_ = translator.Close()
+	})
+
 	updateLanguageStatus := func() {
 		src, dst := state.GetLanguages()
 		go func() {
@@ -93,6 +99,9 @@ func main() {
 		},
 		OnTestScan: func() {
 			pipeline.RunTimedPreview(4 * time.Second)
+		},
+		OnCheckUpdate: func() {
+			triggerManualUpdate()
 		},
 		OnQuit: func() {
 			pipeline.EndHold()

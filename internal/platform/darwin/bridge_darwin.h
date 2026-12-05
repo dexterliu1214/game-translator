@@ -49,8 +49,9 @@ typedef struct {
 } GTOverlayItem;
 
 // App lifecycle & menu bar (app_darwin.m)
-void gt_app_init(const char *initial_src, const char *initial_dst, int initial_hotkey);
+void gt_app_init(const char *initial_src, const char *initial_dst, int initial_hotkey, const char *version_label);
 void gt_app_run(void);
+void gt_app_quit(void);
 void gt_app_set_status(const char *status_text);
 void gt_app_set_hotkey_menu(int hotkey_mode);
 
@@ -77,6 +78,7 @@ extern void goOnSourceLangChanged(char *code);
 extern void goOnTargetLangChanged(char *code);
 extern void goOnHotkeyChanged(int mode);
 extern void goOnTestScan(void);
+extern void goOnCheckUpdate(void);
 extern void goOnQuit(void);
 extern void goOnHotkeyPermissionState(int active);
 

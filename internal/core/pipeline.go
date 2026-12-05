@@ -107,6 +107,13 @@ func (p *Pipeline) RunTimedPreview(duration time.Duration) {
 	go p.execute(ctx, myRunID, duration, 0)
 }
 
+// IsActive reports whether a hold-to-translate session is currently in progress.
+func (p *Pipeline) IsActive() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.active
+}
+
 func (p *Pipeline) isStillCurrent(myRunID uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

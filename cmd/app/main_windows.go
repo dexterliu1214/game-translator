@@ -42,6 +42,12 @@ func main() {
 	pipeline := core.NewPipeline(state, host, translator, host)
 	defer pipeline.Close()
 
+	triggerManualUpdate := startAutoUpdater(host, host, host, pipeline, func() {
+		pipeline.EndHold()
+		pipeline.Close()
+		_ = translator.Close()
+	})
+
 	updateStatus := func() {
 		src, dst := state.GetLanguages()
 		host.SetStatusText(fmt.Sprintf("就緒｜%s → %s（Google 翻譯）", src, dst))
@@ -70,6 +76,9 @@ func main() {
 		},
 		OnTestScan: func() {
 			pipeline.RunTimedPreview(4 * time.Second)
+		},
+		OnCheckUpdate: func() {
+			triggerManualUpdate()
 		},
 		OnQuit: func() {
 			pipeline.EndHold()

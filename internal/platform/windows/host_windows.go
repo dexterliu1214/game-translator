@@ -11,16 +11,18 @@ import (
 
 	"game-translator/internal/config"
 	"game-translator/internal/platform"
+	"game-translator/internal/version"
 )
 
 const (
-	menuIDBaseSource = 1000
-	menuIDBaseTarget = 2000
-	menuIDHotkeyCtrl = 3001
-	menuIDHotkeyAlt  = 3002
-	menuIDHotkeyWin  = 3003
-	menuIDTestScan   = 4001
-	menuIDQuit       = 4002
+	menuIDBaseSource  = 1000
+	menuIDBaseTarget  = 2000
+	menuIDHotkeyCtrl  = 3001
+	menuIDHotkeyAlt   = 3002
+	menuIDHotkeyWin   = 3003
+	menuIDTestScan    = 4001
+	menuIDQuit        = 4002
+	menuIDCheckUpdate = 4003
 )
 
 var (
@@ -185,6 +187,12 @@ func (h *Host) Hide() {
 	}
 }
 
+func (h *Host) Quit() {
+	if h.trayHwnd != 0 {
+		_, _, _ = procPostMessageW.Call(h.trayHwnd, wmQuitApp, 0, 0)
+	}
+}
+
 func (h *Host) postOverlayState(st overlayRenderState) {
 	h.uiMu.Lock()
 	h.pendingState = &st
@@ -339,6 +347,8 @@ func (h *Host) showTrayMenu() {
 
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	_, _, _ = procAppendMenuW.Call(menu, mfString, menuIDTestScan, uintptr(unsafe.Pointer(utf16Ptr("立即測試掃描（顯示 4 秒）"))))
+	updateLabel := fmt.Sprintf("檢查更新（目前：%s）", version.Commit)
+	_, _, _ = procAppendMenuW.Call(menu, mfString, menuIDCheckUpdate, uintptr(unsafe.Pointer(utf16Ptr(updateLabel))))
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	_, _, _ = procAppendMenuW.Call(menu, mfString, menuIDQuit, uintptr(unsafe.Pointer(utf16Ptr("結束 GameTranslator"))))
 
@@ -386,6 +396,13 @@ func (h *Host) handleMenuCommand(id int) {
 	case menuIDTestScan:
 		h.mu.RLock()
 		fn := h.callbacks.OnTestScan
+		h.mu.RUnlock()
+		if fn != nil {
+			fn()
+		}
+	case menuIDCheckUpdate:
+		h.mu.RLock()
+		fn := h.callbacks.OnCheckUpdate
 		h.mu.RUnlock()
 		if fn != nil {
 			fn()
@@ -440,6 +457,13 @@ func trayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		case wmHideOverlay:
 			h.hideOverlayOnUIThread()
+			return 0
+		case wmQuitApp:
+			if h.overlayHwnd != 0 {
+				_, _, _ = procDestroyWindow.Call(h.overlayHwnd)
+				h.overlayHwnd = 0
+			}
+			_, _, _ = procPostQuitMessage.Call(0)
 			return 0
 		case wmDestroy:
 			_, _, _ = procPostQuitMessage.Call(0)

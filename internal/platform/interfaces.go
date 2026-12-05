@@ -31,6 +31,7 @@ type AppCallbacks struct {
 	OnTargetLangChanged func(code string)
 	OnHotkeyChanged     func(choice HotkeyChoice)
 	OnTestScan          func()
+	OnCheckUpdate       func()
 	OnQuit              func()
 }
 
@@ -39,4 +40,5 @@ type AppHost interface {
 	Run(callbacks AppCallbacks) error
 	SetStatusText(text string)
 	SetHotkey(choice HotkeyChoice)
+	Quit()
 }

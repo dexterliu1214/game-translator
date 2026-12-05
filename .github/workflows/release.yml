@@ -26,7 +26,7 @@ jobs:
           go-version-file: go.mod
           check-latest: true
       - name: Run tests
-        run: go test -v ./internal/core/... ./internal/config/... ./internal/translate/...
+        run: go test -v ./internal/core/... ./internal/config/... ./internal/translate/... ./internal/updater/...
 
   build-windows:
     name: Build Windows (amd64)
@@ -40,9 +40,14 @@ jobs:
           check-latest: true
       - name: Cross-compile GameTranslator.exe
         run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG_NAME="latest"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          fi
           mkdir -p dist
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
-            -ldflags="-H windowsgui -s -w" \
+            -ldflags="-H windowsgui -s -w -X game-translator/internal/version.Commit=${SHORT_SHA} -X game-translator/internal/version.Tag=${TAG_NAME}" \
             -o dist/GameTranslator.exe ./cmd/app
           ls -lh dist/GameTranslator.exe
       - name: Upload Windows artifact
@@ -65,7 +70,12 @@ jobs:
           check-latest: true
       - name: Build GameTranslator.app
         run: |
-          make GO=go build-macos
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG_NAME="latest"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          fi
+          make GO=go COMMIT_SHA="${SHORT_SHA}" VERSION_TAG="${TAG_NAME}" build-macos
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent build/GameTranslator.app dist/GameTranslator-macOS-arm64.zip
           ls -lh dist/GameTranslator-macOS-arm64.zip
@@ -97,6 +107,34 @@ jobs:
           name: GameTranslator-macos-arm64
           path: release-assets
 
+      - name: Generate version.json with SHA-256 checksums
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="latest"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          WIN_SHA="$(sha256sum release-assets/GameTranslator.exe | awk '{print $1}')"
+          MAC_URL=""
+          MAC_SHA=""
+          if [[ -f release-assets/GameTranslator-macOS-arm64.zip ]]; then
+            MAC_URL="${BASE_URL}/GameTranslator-macOS-arm64.zip"
+            MAC_SHA="$(sha256sum release-assets/GameTranslator-macOS-arm64.zip | awk '{print $1}')"
+          fi
+          cat > release-assets/version.json <<EOF
+          {
+            "commit": "${SHORT_SHA}",
+            "tag": "${TAG}",
+            "windows_url": "${BASE_URL}/GameTranslator.exe",
+            "windows_sha256": "${WIN_SHA}",
+            "macos_url": "${MAC_URL}",
+            "macos_sha256": "${MAC_SHA}"
+          }
+          EOF
+          cat release-assets/version.json
+
       - name: Create or update Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,7 +159,7 @@ jobs:
           else
             TAG="latest"
             TITLE="GameTranslator Latest (${SHORT_SHA})"
-            NOTES="$(printf '自動建置自 `main` 分支最新提交 `%s`\n\n- Commit: %s\n- 直接下載 Windows 版：`GameTranslator.exe`\n' "${SHORT_SHA}" "${COMMIT_MSG}")"
+            NOTES="$(printf '自動建置自 `main` 分支最新提交 `%s`\n\n- Commit: %s\n- 直接下載 Windows 版：`GameTranslator.exe`\n- 支援自動更新（內附 `version.json` SHA-256 校驗）\n' "${SHORT_SHA}" "${COMMIT_MSG}")"
 
             # Move the rolling `latest` tag to the current commit before updating release assets.
             git config user.name "github-actions[bot]"

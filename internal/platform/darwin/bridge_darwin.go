@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"game-translator/internal/platform"
+	"game-translator/internal/version"
 )
 
 var (
@@ -109,6 +110,16 @@ func goOnTestScan() {
 	}
 }
 
+//export goOnCheckUpdate
+func goOnCheckUpdate() {
+	cbMu.RLock()
+	fn := callbacks.OnCheckUpdate
+	cbMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 //export goOnQuit
 func goOnQuit() {
 	cbMu.RLock()
@@ -156,12 +167,18 @@ func (h *Host) Run(cbs platform.AppCallbacks) error {
 
 	cSrc := C.CString(h.initialSrc)
 	cDst := C.CString(h.initialDst)
+	cVer := C.CString(version.Commit)
 	defer C.free(unsafe.Pointer(cSrc))
 	defer C.free(unsafe.Pointer(cDst))
+	defer C.free(unsafe.Pointer(cVer))
 
-	C.gt_app_init(cSrc, cDst, hotkeyToMode(h.initialHotkey))
+	C.gt_app_init(cSrc, cDst, hotkeyToMode(h.initialHotkey), cVer)
 	C.gt_app_run()
 	return nil
+}
+
+func (h *Host) Quit() {
+	C.gt_app_quit()
 }
 
 func (h *Host) SetStatusText(text string) {

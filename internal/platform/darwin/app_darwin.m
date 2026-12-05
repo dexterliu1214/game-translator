@@ -10,6 +10,7 @@
 @property (nonatomic, strong) NSMenu *hotkeyMenu;
 @property (nonatomic, copy) NSString *currentSrc;
 @property (nonatomic, copy) NSString *currentDst;
+@property (nonatomic, copy) NSString *versionLabel;
 @property (nonatomic, assign) int currentHotkeyMode;
 @end
 
@@ -117,6 +118,13 @@ static GTAppDelegate *gDelegate = nil;
     testItem.target = self;
     [menu addItem:testItem];
 
+    NSString *updateTitle = [NSString stringWithFormat:@"檢查更新（目前：%@）", self.versionLabel ?: @"dev"];
+    NSMenuItem *updateItem = [[NSMenuItem alloc] initWithTitle:updateTitle
+                                                        action:@selector(triggerCheckUpdate:)
+                                                 keyEquivalent:@""];
+    updateItem.target = self;
+    [menu addItem:updateItem];
+
     // System Settings & Permissions submenu
     NSMenuItem *permRoot = [[NSMenuItem alloc] initWithTitle:@"權限與系統離線語言包" action:nil keyEquivalent:@""];
     NSMenu *permMenu = [[NSMenu alloc] initWithTitle:@"權限與系統離線語言包"];
@@ -193,6 +201,10 @@ static GTAppDelegate *gDelegate = nil;
     goOnTestScan();
 }
 
+- (void)triggerCheckUpdate:(id)sender {
+    goOnCheckUpdate();
+}
+
 - (void)openURLString:(NSString *)urlStr {
     NSURL *url = [NSURL URLWithString:urlStr];
     if (url) {
@@ -238,7 +250,7 @@ static GTAppDelegate *gDelegate = nil;
 
 @end
 
-void gt_app_init(const char *initial_src, const char *initial_dst, int initial_hotkey) {
+void gt_app_init(const char *initial_src, const char *initial_dst, int initial_hotkey, const char *version_label) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         // Accessory policy keeps the app out of the Dock so it never steals fullscreen game spaces.
@@ -247,6 +259,7 @@ void gt_app_init(const char *initial_src, const char *initial_dst, int initial_h
         gDelegate = [[GTAppDelegate alloc] init];
         gDelegate.currentSrc = initial_src ? [NSString stringWithUTF8String:initial_src] : @"en";
         gDelegate.currentDst = initial_dst ? [NSString stringWithUTF8String:initial_dst] : @"zh-Hant";
+        gDelegate.versionLabel = version_label ? [NSString stringWithUTF8String:version_label] : @"dev";
         gDelegate.currentHotkeyMode = initial_hotkey;
         [NSApp setDelegate:gDelegate];
     }
@@ -256,6 +269,12 @@ void gt_app_run(void) {
     @autoreleasepool {
         [NSApp run];
     }
+}
+
+void gt_app_quit(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSApp terminate:nil];
+    });
 }
 
 void gt_app_set_status(const char *status_text) {
