@@ -545,7 +545,7 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, opts platform.OCROptions
 		}
 		rch := make(chan rapidRes, 1)
 		go func() {
-			boxes, err := h.rapidOCR.recognizeBGRA(ctx, ocrBuf, ocrW, ocrH, opts.SourceLang)
+			boxes, err := h.rapidOCR.recognizeBGRA(ctx, ocrBuf, ocrW, ocrH, opts.SourceLang, opts.RapidParams)
 			rch <- rapidRes{boxes: boxes, err: err}
 		}()
 

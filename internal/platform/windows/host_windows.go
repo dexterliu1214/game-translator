@@ -26,6 +26,20 @@ const (
 	menuIDPixelFont     = 4004
 	menuIDOCRRapidOCR   = 4010
 	menuIDOCRSystem     = 4011
+
+	// PaddleOCR / RapidOCR tuning submenu IDs
+	menuIDRapidModelAuto  = 4101
+	menuIDRapidModelV4CH  = 4102
+	menuIDRapidSideOrig   = 4111
+	menuIDRapidSide2048   = 4112
+	menuIDRapidSide1280   = 4113
+	menuIDRapidBox015     = 4121
+	menuIDRapidBox030     = 4122
+	menuIDRapidBox050     = 4123
+	menuIDRapidUnclip15   = 4131
+	menuIDRapidUnclip17   = 4132
+	menuIDRapidUnclip22   = 4133
+	menuIDRapidReset      = 4199
 )
 
 var (
@@ -42,6 +56,7 @@ type Host struct {
 	hotkeyChoice  platform.HotkeyChoice
 	pixelFontMode bool
 	ocrEngine     platform.OCREngineChoice
+	rapidParams   platform.RapidOCRParams
 	statusText    string
 
 	targetVK atomic.Uint32
@@ -59,17 +74,21 @@ type Host struct {
 	rapidOCR  *rapidOCRWorker
 }
 
-func NewHost(initialSrc, initialDst string, initialHotkey platform.HotkeyChoice) *Host {
+func NewHost(state *config.State) *Host {
+	src, dst := state.GetLanguages()
+	hk := state.GetHotkey()
 	h := &Host{
-		currentSrc:   initialSrc,
-		currentDst:   initialDst,
-		hotkeyChoice: initialHotkey,
-		ocrEngine:    platform.OCREngineRapidOCR,
-		statusText:   "就緒｜按住右 Ctrl 翻譯（PaddleOCR + Edge）",
-		ocrWorker:    newWinOCRWorker(),
-		rapidOCR:     newRapidOCRWorker(),
+		currentSrc:    src,
+		currentDst:    dst,
+		hotkeyChoice:  hk,
+		pixelFontMode: state.GetPixelFontMode(),
+		ocrEngine:     state.GetOCREngine(),
+		rapidParams:   state.GetRapidParams(),
+		statusText:    "就緒｜按住右 Ctrl 翻譯（PaddleOCR + Edge）",
+		ocrWorker:     newWinOCRWorker(),
+		rapidOCR:      newRapidOCRWorker(),
 	}
-	h.setTargetVK(initialHotkey)
+	h.setTargetVK(hk)
 	return h
 }
 
@@ -302,6 +321,7 @@ func (h *Host) showTrayMenu() {
 	curHK := h.hotkeyChoice
 	curPixel := h.pixelFontMode
 	curEngine := h.ocrEngine
+	curRapid := h.rapidParams
 	status := h.statusText
 	h.mu.RUnlock()
 
@@ -377,6 +397,44 @@ func (h *Host) showTrayMenu() {
 	}
 	_, _, _ = procAppendMenuW.Call(ocrMenu, sysFlags, menuIDOCRSystem, uintptr(unsafe.Pointer(utf16Ptr("Windows 系統內建 OCR（輕量免下載）"))))
 	_, _, _ = procAppendMenuW.Call(menu, mfPopup, ocrMenu, uintptr(unsafe.Pointer(utf16Ptr("OCR 辨識引擎"))))
+
+	// PaddleOCR / RapidOCR live tuning submenu
+	tuneMenu, _, _ := procCreatePopupMenu.Call()
+
+	appendCheck := func(parent uintptr, id uintptr, label string, checked bool) {
+		fl := uintptr(mfString)
+		if checked {
+			fl |= mfChecked
+		}
+		_, _, _ = procAppendMenuW.Call(parent, fl, id, uintptr(unsafe.Pointer(utf16Ptr(label))))
+	}
+
+	modelMenu, _, _ := procCreatePopupMenu.Call()
+	appendCheck(modelMenu, menuIDRapidModelAuto, "依來源語言自動（預設）", curRapid.ModelProfile != "ppocrv4_ch")
+	appendCheck(modelMenu, menuIDRapidModelV4CH, "中英混合 PP-OCRv4（英文像素字推薦測試）", curRapid.ModelProfile == "ppocrv4_ch")
+	_, _, _ = procAppendMenuW.Call(tuneMenu, mfPopup, modelMenu, uintptr(unsafe.Pointer(utf16Ptr("辨識模型組"))))
+
+	sideMenu, _, _ := procCreatePopupMenu.Call()
+	appendCheck(sideMenu, menuIDRapidSideOrig, "不縮放原圖 (0)（小字最清晰）", curRapid.MaxSideLen == 0)
+	appendCheck(sideMenu, menuIDRapidSide2048, "2048（預設平衡）", curRapid.MaxSideLen == 2048)
+	appendCheck(sideMenu, menuIDRapidSide1280, "1280（最快速）", curRapid.MaxSideLen == 1280)
+	_, _, _ = procAppendMenuW.Call(tuneMenu, mfPopup, sideMenu, uintptr(unsafe.Pointer(utf16Ptr("解析度上限 (maxSideLen)"))))
+
+	boxMenu, _, _ := procCreatePopupMenu.Call()
+	appendCheck(boxMenu, menuIDRapidBox015, "0.15（高敏感，抓暗色/附魔字）", curRapid.BoxThresh <= 0.20)
+	appendCheck(boxMenu, menuIDRapidBox030, "0.30（預設平衡）", curRapid.BoxThresh > 0.20 && curRapid.BoxThresh < 0.40)
+	appendCheck(boxMenu, menuIDRapidBox050, "0.50（嚴格，減少雜訊誤判）", curRapid.BoxThresh >= 0.40)
+	_, _, _ = procAppendMenuW.Call(tuneMenu, mfPopup, boxMenu, uintptr(unsafe.Pointer(utf16Ptr("文字框敏感度 (boxThresh)"))))
+
+	unclipMenu, _, _ := procCreatePopupMenu.Call()
+	appendCheck(unclipMenu, menuIDRapidUnclip15, "1.5（緊貼，避免相鄰字黏住）", curRapid.UnClipRatio <= 1.55)
+	appendCheck(unclipMenu, menuIDRapidUnclip17, "1.7（預設平衡）", curRapid.UnClipRatio > 1.55 && curRapid.UnClipRatio < 2.0)
+	appendCheck(unclipMenu, menuIDRapidUnclip22, "2.2（寬鬆，防止像素字頭尾被切掉）", curRapid.UnClipRatio >= 2.0)
+	_, _, _ = procAppendMenuW.Call(tuneMenu, mfPopup, unclipMenu, uintptr(unsafe.Pointer(utf16Ptr("文字框外擴 (unClipRatio)"))))
+
+	_, _, _ = procAppendMenuW.Call(tuneMenu, mfSeparator, 0, 0)
+	_, _, _ = procAppendMenuW.Call(tuneMenu, mfString, menuIDRapidReset, uintptr(unsafe.Pointer(utf16Ptr("還原預設參數"))))
+	_, _, _ = procAppendMenuW.Call(menu, mfPopup, tuneMenu, uintptr(unsafe.Pointer(utf16Ptr("PaddleOCR 微調參數"))))
 
 	pixelFlags := uintptr(mfString)
 	if curPixel {
@@ -458,6 +516,30 @@ func (h *Host) handleMenuCommand(id int) {
 		if fn != nil {
 			fn(platform.OCREngineSystem)
 		}
+	case menuIDRapidModelAuto:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.ModelProfile = "auto" })
+	case menuIDRapidModelV4CH:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.ModelProfile = "ppocrv4_ch" })
+	case menuIDRapidSideOrig:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.MaxSideLen = 0 })
+	case menuIDRapidSide2048:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.MaxSideLen = 2048 })
+	case menuIDRapidSide1280:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.MaxSideLen = 1280 })
+	case menuIDRapidBox015:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.BoxThresh = 0.15 })
+	case menuIDRapidBox030:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.BoxThresh = 0.30 })
+	case menuIDRapidBox050:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.BoxThresh = 0.50 })
+	case menuIDRapidUnclip15:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.UnClipRatio = 1.5 })
+	case menuIDRapidUnclip17:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.UnClipRatio = 1.7 })
+	case menuIDRapidUnclip22:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.UnClipRatio = 2.2 })
+	case menuIDRapidReset:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { *p = platform.DefaultRapidOCRParams() })
 	case menuIDTestScan:
 		h.mu.RLock()
 		fn := h.callbacks.OnTestScan
@@ -483,6 +565,17 @@ func (h *Host) handleMenuCommand(id int) {
 			_, _, _ = procDestroyWindow.Call(h.overlayHwnd)
 		}
 		_, _, _ = procPostQuitMessage.Call(0)
+	}
+}
+
+func (h *Host) updateRapidParams(mutate func(*platform.RapidOCRParams)) {
+	h.mu.Lock()
+	mutate(&h.rapidParams)
+	updated := h.rapidParams
+	fn := h.callbacks.OnRapidParamsChanged
+	h.mu.Unlock()
+	if fn != nil {
+		fn(updated)
 	}
 }
 

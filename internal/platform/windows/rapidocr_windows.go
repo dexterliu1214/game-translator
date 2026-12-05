@@ -270,7 +270,7 @@ func extractZipSafe(zipPath, destDir string) error {
 	return nil
 }
 
-func findConfigFile(modelsDir, sourceLang string) string {
+func findConfigFile(modelsDir, sourceLang, modelProfile string) string {
 	entries, err := os.ReadDir(modelsDir)
 	if err != nil {
 		return ""
@@ -294,6 +294,13 @@ func findConfigFile(modelsDir, sourceLang string) string {
 			}
 		}
 		return ""
+	}
+
+	// Optional override: force PP-OCRv4 Chinese+English model (often outperforms older en PP-OCRv3 on pixel/game fonts).
+	if modelProfile == "ppocrv4_ch" {
+		if p := pick("config_chinese.txt", "chinese"); p != "" {
+			return p
+		}
 	}
 
 	switch strings.TrimSpace(sourceLang) {
@@ -320,17 +327,29 @@ func findConfigFile(modelsDir, sourceLang string) string {
 	return filepath.Join("models", txts[0])
 }
 
-func (w *rapidOCRWorker) ensureStartedLocked(sourceLang string) error {
+func (w *rapidOCRWorker) ensureStartedLocked(sourceLang string, params platform.RapidOCRParams) error {
 	exePath, ok := w.findExePath()
 	if !ok {
 		return core.ErrRapidOCRNotReady
 	}
+	if params.BoxThresh <= 0 {
+		params.BoxThresh = 0.30
+	}
+	if params.UnClipRatio <= 0 {
+		params.UnClipRatio = 1.7
+	}
+	if params.MaxSideLen < 0 {
+		params.MaxSideLen = 2048
+	}
+
 	workDir := filepath.Dir(exePath)
 	modelsDir := filepath.Join(workDir, "models")
-	cfgPath := findConfigFile(modelsDir, sourceLang)
+	cfgPath := findConfigFile(modelsDir, sourceLang, params.ModelProfile)
 
-	// Reuse running worker if already started with the matching language config.
-	if w.cmd != nil && w.activeConfig == cfgPath {
+	sig := fmt.Sprintf("%s|msl=%d|bt=%.2f|uc=%.1f", cfgPath, params.MaxSideLen, params.BoxThresh, params.UnClipRatio)
+
+	// Reuse running worker if already started with identical language & tuning parameters.
+	if w.cmd != nil && w.activeConfig == sig {
 		return nil
 	}
 	w.stopLocked()
@@ -347,10 +366,11 @@ func (w *rapidOCRWorker) ensureStartedLocked(sourceLang string) error {
 		"--models=models",
 		"--ensureAscii=1",
 		fmt.Sprintf("--numThread=%d", threads),
-		"--maxSideLen=2048",
+		"--padding=50",
+		fmt.Sprintf("--maxSideLen=%d", params.MaxSideLen),
 		"--doAngle=false",
-		"--boxThresh=0.30",
-		"--unClipRatio=1.7",
+		fmt.Sprintf("--boxThresh=%.2f", params.BoxThresh),
+		fmt.Sprintf("--unClipRatio=%.1f", params.UnClipRatio),
 	}
 	if cfgPath != "" {
 		args = append(args, "--config_path="+cfgPath)
@@ -413,12 +433,12 @@ func (w *rapidOCRWorker) ensureStartedLocked(sourceLang string) error {
 		stdin:  stdin,
 		stdout: scanner,
 	}
-	w.activeConfig = cfgPath
-	log.Printf("[rapidocr] started (config=%s threads=%d)", cfgPath, threads)
+	w.activeConfig = sig
+	log.Printf("[rapidocr] started (%s threads=%d)", sig, threads)
 	return nil
 }
 
-func (w *rapidOCRWorker) recognizeBGRA(ctx context.Context, bgra []byte, width, height int, sourceLang string) ([]platform.OCRBox, error) {
+func (w *rapidOCRWorker) recognizeBGRA(ctx context.Context, bgra []byte, width, height int, sourceLang string, params platform.RapidOCRParams) ([]platform.OCRBox, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -426,7 +446,7 @@ func (w *rapidOCRWorker) recognizeBGRA(ctx context.Context, bgra []byte, width, 
 		return nil, ctx.Err()
 	}
 
-	if err := w.ensureStartedLocked(sourceLang); err != nil {
+	if err := w.ensureStartedLocked(sourceLang, params); err != nil {
 		return nil, err
 	}
 
@@ -444,7 +464,7 @@ func (w *rapidOCRWorker) recognizeBGRA(ctx context.Context, bgra []byte, width, 
 
 	if _, err := w.cmd.stdin.Write(reqPayload); err != nil {
 		w.stopLocked()
-		if err2 := w.ensureStartedLocked(sourceLang); err2 != nil {
+		if err2 := w.ensureStartedLocked(sourceLang, params); err2 != nil {
 			return nil, err2
 		}
 		if _, err3 := w.cmd.stdin.Write(reqPayload); err3 != nil {

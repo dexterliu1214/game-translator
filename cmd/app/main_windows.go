@@ -32,13 +32,11 @@ func main() {
 	log.Println("[app] starting GameTranslator (Windows)")
 
 	state := config.NewDefaultState()
-	initSrc, initDst := state.GetLanguages()
-	initHotkey := state.GetHotkey()
 
 	translator := translate.NewWindowsDefaultTranslator()
 	defer translator.Close()
 
-	host := winplat.NewHost(initSrc, initDst, initHotkey)
+	host := winplat.NewHost(state)
 	pipeline := core.NewPipeline(state, host, translator, host)
 	defer pipeline.Close()
 
@@ -81,6 +79,10 @@ func main() {
 		OnOCREngineChanged: func(engine platform.OCREngineChoice) {
 			state.SetOCREngine(engine)
 			log.Printf("[config] ocr engine -> %s", engine)
+		},
+		OnRapidParamsChanged: func(params platform.RapidOCRParams) {
+			state.SetRapidParams(params)
+			log.Printf("[config] rapidocr params -> %+v", params)
 		},
 		OnTestScan: func() {
 			pipeline.RunTimedPreview(4 * time.Second)

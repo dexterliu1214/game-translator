@@ -66,9 +66,27 @@ const (
 	OCREngineSystem   OCREngineChoice = "system"   // OS built-in OCR (Windows.Media.Ocr / Apple Vision)
 )
 
+// RapidOCRParams configures RapidOCR-json / PaddleOCR runtime tuning parameters.
+type RapidOCRParams struct {
+	MaxSideLen   int     `json:"max_side_len"`  // 0 = original (no downscale), 1280, 2048
+	BoxThresh    float64 `json:"box_thresh"`    // 0.15 (sensitive), 0.30 (default), 0.50 (strict)
+	UnClipRatio  float64 `json:"unclip_ratio"`  // 1.5 (tight), 1.7 (default), 2.2 (wide, avoids clipping pixel edges)
+	ModelProfile string  `json:"model_profile"` // "auto" or "ppocrv4_ch"
+}
+
+func DefaultRapidOCRParams() RapidOCRParams {
+	return RapidOCRParams{
+		MaxSideLen:   2048,
+		BoxThresh:    0.30,
+		UnClipRatio:  1.7,
+		ModelProfile: "auto",
+	}
+}
+
 // OCROptions passes runtime OCR parameters to ScreenOCR.
 type OCROptions struct {
 	SourceLang    string
 	PixelFontMode bool
 	Engine        OCREngineChoice
+	RapidParams   RapidOCRParams
 }

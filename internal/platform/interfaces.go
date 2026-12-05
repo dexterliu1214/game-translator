@@ -32,6 +32,7 @@ type AppCallbacks struct {
 	OnHotkeyChanged        func(choice HotkeyChoice)
 	OnPixelFontModeChanged func(enabled bool)
 	OnOCREngineChanged     func(engine OCREngineChoice)
+	OnRapidParamsChanged   func(params RapidOCRParams)
 	OnTestScan             func()
 	OnCheckUpdate       func()
 	OnQuit              func()

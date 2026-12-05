@@ -171,6 +171,7 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter, d
 		SourceLang:    srcLang,
 		PixelFontMode: pixelMode,
 		Engine:        ocrEngine,
+		RapidParams:   p.state.GetRapidParams(),
 	})
 	<-p.ocrSem
 	if err != nil {
