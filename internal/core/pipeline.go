@@ -42,7 +42,14 @@ func NewPipeline(
 		ocr:        ocr,
 		translator: translator,
 		overlay:    overlay,
-		cache:      NewLRUCache(2048),
+		cache:      NewPersistentLRUCache(DefaultCachePath(), DefaultCacheCapacity, DefaultCacheMaxBytes, DefaultCacheTTL),
+	}
+}
+
+// Close flushes pending cache updates cleanly to disk.
+func (p *Pipeline) Close() {
+	if p.cache != nil {
+		p.cache.Close()
 	}
 }
 
@@ -161,14 +168,18 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter ti
 
 	cachedCount := 0
 	for i, g := range groups {
-		norm := strings.Join(strings.Fields(strings.TrimSpace(g.Text)), " ")
-		if cached, ok := p.cache.Get(srcLang, dstLang, norm); ok {
+		cleanText := strings.Join(strings.Fields(strings.TrimSpace(g.Text)), " ")
+		if cached, ok := p.cache.Get(srcLang, dstLang, cleanText); ok {
 			translated[i] = cached
 			hasTranslated[i] = true
 			cachedCount++
 			continue
 		}
-		if existing, ok := missByText[norm]; ok {
+		dedupKey := NormalizeCacheText(cleanText)
+		if dedupKey == "" {
+			dedupKey = cleanText
+		}
+		if existing, ok := missByText[dedupKey]; ok {
 			existing.groupIdxs = append(existing.groupIdxs, i)
 			continue
 		}
@@ -180,11 +191,11 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter ti
 		dist := math.Hypot(dx, dy)
 		sizeBonus := math.Min(g.Rect.H/40.0, 0.5)
 		um := &uniqueMiss{
-			text:      norm,
+			text:      cleanText,
 			groupIdxs: []int{i},
 			priority:  dist - sizeBonus,
 		}
-		missByText[norm] = um
+		missByText[dedupKey] = um
 		misses = append(misses, um)
 	}
 

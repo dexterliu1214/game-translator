@@ -40,6 +40,7 @@ func main() {
 
 	host := winplat.NewHost(initSrc, initDst, initHotkey)
 	pipeline := core.NewPipeline(state, host, translator, host)
+	defer pipeline.Close()
 
 	updateStatus := func() {
 		src, dst := state.GetLanguages()
@@ -72,6 +73,7 @@ func main() {
 		},
 		OnQuit: func() {
 			pipeline.EndHold()
+			pipeline.Close()
 			_ = translator.Close()
 		},
 	}
