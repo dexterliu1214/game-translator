@@ -137,11 +137,17 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter, d
 
 	startTime := time.Now()
 	srcLang, dstLang := p.state.GetLanguages()
+	pixelMode := p.state.GetPixelFontMode()
+
+	modeTag := ""
+	if pixelMode {
+		modeTag = "｜像素強化"
+	}
 
 	// Immediate visual feedback (overlay has NSWindowSharingNone / WDA_EXCLUDEFROMCAPTURE so it won't pollute screenshots).
 	display := p.ocr.ActiveDisplay()
 	if display.Width > 0 && display.Height > 0 {
-		p.overlay.ShowStatus(display, fmt.Sprintf("正在掃描畫面（%s → %s）...", srcLang, dstLang))
+		p.overlay.ShowStatus(display, fmt.Sprintf("正在掃描畫面（%s → %s%s）...", srcLang, dstLang, modeTag))
 	}
 
 	// Single-slot OCR gate: never pile up concurrent OCR jobs during rapid key spamming.
@@ -157,7 +163,7 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter, d
 	}
 
 	// Step 1: Capture active display & run local OCR.
-	captureRes, err := p.ocr.CaptureAndRecognize(ctx, srcLang)
+	captureRes, err := p.ocr.CaptureAndRecognize(ctx, srcLang, pixelMode)
 	<-p.ocrSem
 	if err != nil {
 		if errors.Is(err, context.Canceled) || !p.isStillCurrent(myRunID) {

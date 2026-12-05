@@ -97,6 +97,10 @@ func main() {
 			state.SetHotkey(choice)
 			log.Printf("[config] trigger hotkey -> %s", choice)
 		},
+		OnPixelFontModeChanged: func(enabled bool) {
+			state.SetPixelFontMode(enabled)
+			log.Printf("[config] pixel font mode -> %v", enabled)
+		},
 		OnTestScan: func() {
 			pipeline.RunTimedPreview(4 * time.Second)
 		},

@@ -62,7 +62,7 @@ bool gt_hotkey_is_active(void);
 
 // ScreenCaptureKit + Apple Vision OCR (capture_ocr_darwin.m)
 GTDisplayInfo gt_get_active_display(void);
-GTCaptureOCRResult gt_capture_and_ocr(const char *source_lang);
+GTCaptureOCRResult gt_capture_and_ocr(const char *source_lang, int pixel_font_mode);
 GTCaptureOCRResult gt_ocr_image_file(const char *path, const char *source_lang);
 void gt_free_capture_ocr_result(GTCaptureOCRResult *res);
 
@@ -77,6 +77,7 @@ extern void goOnHotkeyUp(void);
 extern void goOnSourceLangChanged(char *code);
 extern void goOnTargetLangChanged(char *code);
 extern void goOnHotkeyChanged(int mode);
+extern void goOnPixelFontModeChanged(int enabled);
 extern void goOnTestScan(void);
 extern void goOnCheckUpdate(void);
 extern void goOnQuit(void);

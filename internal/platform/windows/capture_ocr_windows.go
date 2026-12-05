@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"game-translator/internal/core"
 	"game-translator/internal/platform"
 )
 
@@ -501,7 +502,7 @@ func (h *Host) ActiveDisplay() platform.DisplayInfo {
 	return getActiveMonitorDisplay()
 }
 
-func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string) (*platform.CaptureOCRResult, error) {
+func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixelFontMode bool) (*platform.CaptureOCRResult, error) {
 	display := getActiveMonitorDisplay()
 	out := &platform.CaptureOCRResult{Display: display}
 
@@ -513,13 +514,24 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string) (*pla
 		return nil, ctx.Err()
 	}
 
+	ocrBuf := bgra
+	ocrW, ocrH := w, hPx
+	scaleX, scaleY := 1.0, 1.0
+	if pixelFontMode {
+		// Upscale & smooth pixel staircases + boost colored game text contrast while staying under Windows OCR's 4096px limit.
+		ocrBuf, ocrW, ocrH, scaleX, scaleY = core.EnhancePixelFontBGRA(bgra, w, hPx, 3840)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	type ocrRes struct {
 		boxes []winOCRBoxJSON
 		err   error
 	}
 	ch := make(chan ocrRes, 1)
 	go func() {
-		boxes, err := h.ocrWorker.recognizeBGRA(ctx, bgra, w, hPx, mapWinOCRLang(sourceLang))
+		boxes, err := h.ocrWorker.recognizeBGRA(ctx, ocrBuf, ocrW, ocrH, mapWinOCRLang(sourceLang))
 		ch <- ocrRes{boxes: boxes, err: err}
 	}()
 
@@ -535,12 +547,19 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string) (*pla
 			if strings.TrimSpace(b.Text) == "" {
 				continue
 			}
-			rc := platform.Rect{X: b.X, Y: b.Y, W: b.W, H: b.H}
+			// Map coordinates from enhanced OCR space back to original 1x monitor pixels.
+			rc := platform.Rect{
+				X: b.X / scaleX,
+				Y: b.Y / scaleY,
+				W: b.W / scaleX,
+				H: b.H / scaleY,
+			}
 			out.Boxes = append(out.Boxes, platform.OCRBox{
 				Text:       b.Text,
 				Rect:       rc,
 				Confidence: 0.95,
-				BgColor:    sampleMedianBorderBGRA(bgra, w, hPx, rc),
+				// Sample border color from the original color screenshot so overlay matches game UI.
+				BgColor: sampleMedianBorderBGRA(bgra, w, hPx, rc),
 			})
 		}
 		return out, nil

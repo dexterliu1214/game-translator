@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include <unistd.h>
 #include <sys/time.h>
 #import "bridge_darwin.h"
@@ -247,7 +248,94 @@ static double nowMillis(void) {
     return (double)tv.tv_sec * 1000.0 + (double)tv.tv_usec / 1000.0;
 }
 
-GTCaptureOCRResult gt_capture_and_ocr(const char *source_lang) {
+// Build a pixel-font enhanced CGImage (maxRGB+luma S-curve + 3x3 Gaussian smoothing) from RGBA8888 normBuf.
+static CGImageRef createPixelFontEnhancedImage(const uint8_t *rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0) return NULL;
+
+    static uint8_t lut[256];
+    static dispatch_once_t lutOnce;
+    dispatch_once(&lutOnce, ^{
+        const double k = 6.5;
+        const double mid = 0.44;
+        double lo = 1.0 / (1.0 + exp(k * mid));
+        double hi = 1.0 / (1.0 + exp(-k * (1.0 - mid)));
+        for (int i = 0; i < 256; i++) {
+            double x = (double)i / 255.0;
+            double val = 1.0 / (1.0 + exp(-k * (x - mid)));
+            double norm = (val - lo) / (hi - lo);
+            if (norm < 0.0) norm = 0.0;
+            if (norm > 1.0) norm = 1.0;
+            lut[i] = (uint8_t)llround(norm * 255.0);
+        }
+    });
+
+    size_t count = (size_t)w * (size_t)h;
+    uint8_t *gray = (uint8_t *)malloc(count);
+    uint8_t *tmpH = (uint8_t *)malloc(count);
+    uint8_t *outRGBA = (uint8_t *)malloc(count * 4);
+    if (!gray || !tmpH || !outRGBA) {
+        free(gray); free(tmpH); free(outRGBA);
+        return NULL;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        int r = rgba[i * 4];
+        int g = rgba[i * 4 + 1];
+        int b = rgba[i * 4 + 2];
+        int maxC = r > g ? r : g;
+        if (b > maxC) maxC = b;
+        int luma = (77 * r + 150 * g + 29 * b) >> 8;
+        int v = (maxC * 65 + luma * 35) / 100;
+        if (v > 255) v = 255;
+        gray[i] = lut[v];
+    }
+
+    for (int y = 0; y < h; y++) {
+        size_t row = (size_t)y * (size_t)w;
+        tmpH[row] = gray[row];
+        for (int x = 1; x < w - 1; x++) {
+            tmpH[row + (size_t)x] = (uint8_t)(((int)gray[row + (size_t)(x - 1)] + (int)gray[row + (size_t)x] * 2 + (int)gray[row + (size_t)(x + 1)] + 2) >> 2);
+        }
+        if (w > 1) tmpH[row + (size_t)(w - 1)] = gray[row + (size_t)(w - 1)];
+    }
+
+    for (int y = 0; y < h; y++) {
+        int ym = y > 0 ? y - 1 : 0;
+        int yp = y + 1 < h ? y + 1 : h - 1;
+        size_t r0 = (size_t)ym * (size_t)w;
+        size_t r1 = (size_t)y * (size_t)w;
+        size_t r2 = (size_t)yp * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            uint8_t v = (uint8_t)(((int)tmpH[r0 + (size_t)x] + (int)tmpH[r1 + (size_t)x] * 2 + (int)tmpH[r2 + (size_t)x] + 2) >> 2);
+            size_t off = (r1 + (size_t)x) * 4;
+            outRGBA[off] = v;
+            outRGBA[off + 1] = v;
+            outRGBA[off + 2] = v;
+            outRGBA[off + 3] = 255;
+        }
+    }
+
+    free(gray);
+    free(tmpH);
+
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!cs) cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(
+        outRGBA, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+    );
+    CGColorSpaceRelease(cs);
+    if (!ctx) {
+        free(outRGBA);
+        return NULL;
+    }
+    CGImageRef enhanced = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    free(outRGBA);
+    return enhanced;
+}
+
+GTCaptureOCRResult gt_capture_and_ocr(const char *source_lang, int pixel_font_mode) {
     GTCaptureOCRResult res;
     memset(&res, 0, sizeof(res));
 
@@ -358,6 +446,13 @@ GTCaptureOCRResult gt_capture_and_ocr(const char *source_lang) {
         if (!ocrImage) {
             res.error_msg = strdup("影像正規化失敗");
             return res;
+        }
+        if (pixel_font_mode) {
+            CGImageRef enhanced = createPixelFontEnhancedImage(normBuf, normW, normH);
+            if (enhanced) {
+                CGImageRelease(ocrImage);
+                ocrImage = enhanced;
+            }
         }
         double tNorm = nowMillis();
 

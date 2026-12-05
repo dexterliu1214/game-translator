@@ -12,6 +12,7 @@
 @property (nonatomic, copy) NSString *currentDst;
 @property (nonatomic, copy) NSString *versionLabel;
 @property (nonatomic, assign) int currentHotkeyMode;
+@property (nonatomic, assign) BOOL pixelFontMode;
 @end
 
 static GTAppDelegate *gDelegate = nil;
@@ -109,6 +110,13 @@ static GTAppDelegate *gDelegate = nil;
     hkRoot.submenu = self.hotkeyMenu;
     [menu addItem:hkRoot];
 
+    NSMenuItem *pixelItem = [[NSMenuItem alloc] initWithTitle:@"像素字體強化（Minecraft 等）"
+                                                       action:@selector(togglePixelFontMode:)
+                                                keyEquivalent:@""];
+    pixelItem.target = self;
+    pixelItem.state = self.pixelFontMode ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:pixelItem];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     // Quick test action
@@ -195,6 +203,12 @@ static GTAppDelegate *gDelegate = nil;
     }
     gt_hotkey_set_mode(mode);
     goOnHotkeyChanged(mode);
+}
+
+- (void)togglePixelFontMode:(NSMenuItem *)sender {
+    self.pixelFontMode = !self.pixelFontMode;
+    sender.state = self.pixelFontMode ? NSControlStateValueOn : NSControlStateValueOff;
+    goOnPixelFontModeChanged(self.pixelFontMode ? 1 : 0);
 }
 
 - (void)triggerTestScan:(id)sender {

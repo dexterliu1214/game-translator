@@ -22,7 +22,7 @@ func (m *mockOCR) ActiveDisplay() platform.DisplayInfo {
 	return platform.DisplayInfo{Width: 1920, Height: 1080, Scale: 1}
 }
 
-func (m *mockOCR) CaptureAndRecognize(ctx context.Context, sourceLang string) (*platform.CaptureOCRResult, error) {
+func (m *mockOCR) CaptureAndRecognize(ctx context.Context, sourceLang string, pixelFontMode bool) (*platform.CaptureOCRResult, error) {
 	cur := m.inFlight.Add(1)
 	for {
 		prev := m.maxConcurrent.Load()

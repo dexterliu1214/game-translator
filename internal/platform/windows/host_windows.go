@@ -23,6 +23,7 @@ const (
 	menuIDTestScan    = 4001
 	menuIDQuit        = 4002
 	menuIDCheckUpdate = 4003
+	menuIDPixelFont   = 4004
 )
 
 var (
@@ -34,10 +35,11 @@ var (
 type Host struct {
 	mu           sync.RWMutex
 	callbacks    platform.AppCallbacks
-	currentSrc   string
-	currentDst   string
-	hotkeyChoice platform.HotkeyChoice
-	statusText   string
+	currentSrc    string
+	currentDst    string
+	hotkeyChoice  platform.HotkeyChoice
+	pixelFontMode bool
+	statusText    string
 
 	targetVK atomic.Uint32
 	keyDown  atomic.Bool
@@ -290,6 +292,7 @@ func (h *Host) showTrayMenu() {
 	curSrc := h.currentSrc
 	curDst := h.currentDst
 	curHK := h.hotkeyChoice
+	curPixel := h.pixelFontMode
 	status := h.statusText
 	h.mu.RUnlock()
 
@@ -345,6 +348,12 @@ func (h *Host) showTrayMenu() {
 	}
 	_, _, _ = procAppendMenuW.Call(menu, mfPopup, hkMenu, uintptr(unsafe.Pointer(utf16Ptr("按住觸發熱鍵"))))
 
+	pixelFlags := uintptr(mfString)
+	if curPixel {
+		pixelFlags |= mfChecked
+	}
+	_, _, _ = procAppendMenuW.Call(menu, pixelFlags, menuIDPixelFont, uintptr(unsafe.Pointer(utf16Ptr("像素字體強化（Minecraft 等）"))))
+
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	_, _, _ = procAppendMenuW.Call(menu, mfString, menuIDTestScan, uintptr(unsafe.Pointer(utf16Ptr("立即測試掃描（顯示 4 秒）"))))
 	updateLabel := fmt.Sprintf("檢查更新（目前：%s）", version.Commit)
@@ -393,6 +402,15 @@ func (h *Host) handleMenuCommand(id int) {
 	case menuIDHotkeyWin:
 		h.SetHotkey(platform.HotkeyRightCmd)
 		h.notifyHotkeyChanged(platform.HotkeyRightCmd)
+	case menuIDPixelFont:
+		h.mu.Lock()
+		h.pixelFontMode = !h.pixelFontMode
+		enabled := h.pixelFontMode
+		fn := h.callbacks.OnPixelFontModeChanged
+		h.mu.Unlock()
+		if fn != nil {
+			fn(enabled)
+		}
 	case menuIDTestScan:
 		h.mu.RLock()
 		fn := h.callbacks.OnTestScan

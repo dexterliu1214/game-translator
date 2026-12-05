@@ -100,6 +100,16 @@ func goOnHotkeyChanged(mode C.int) {
 	}
 }
 
+//export goOnPixelFontModeChanged
+func goOnPixelFontModeChanged(enabled C.int) {
+	cbMu.RLock()
+	fn := callbacks.OnPixelFontModeChanged
+	cbMu.RUnlock()
+	if fn != nil {
+		fn(enabled != 0)
+	}
+}
+
 //export goOnTestScan
 func goOnTestScan() {
 	cbMu.RLock()
@@ -203,7 +213,7 @@ func (h *Host) ActiveDisplay() platform.DisplayInfo {
 	}
 }
 
-func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string) (*platform.CaptureOCRResult, error) {
+func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixelFontMode bool) (*platform.CaptureOCRResult, error) {
 	type ocrRes struct {
 		result *platform.CaptureOCRResult
 		err    error
@@ -214,7 +224,11 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string) (*pla
 		cLang := C.CString(sourceLang)
 		defer C.free(unsafe.Pointer(cLang))
 
-		raw := C.gt_capture_and_ocr(cLang)
+		pm := C.int(0)
+		if pixelFontMode {
+			pm = 1
+		}
+		raw := C.gt_capture_and_ocr(cLang, pm)
 		defer C.gt_free_capture_ocr_result(&raw)
 
 		out := &platform.CaptureOCRResult{

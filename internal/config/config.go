@@ -34,18 +34,32 @@ var TargetLanguages = []LanguageOption{
 
 // State holds thread-safe runtime user preferences.
 type State struct {
-	mu         sync.RWMutex
-	sourceLang string
-	targetLang string
-	hotkey     platform.HotkeyChoice
+	mu            sync.RWMutex
+	sourceLang    string
+	targetLang    string
+	hotkey        platform.HotkeyChoice
+	pixelFontMode bool
 }
 
 func NewDefaultState() *State {
 	return &State{
-		sourceLang: "en",
-		targetLang: "zh-Hant",
-		hotkey:     platform.HotkeyRightCtrl,
+		sourceLang:    "en",
+		targetLang:    "zh-Hant",
+		hotkey:        platform.HotkeyRightCtrl,
+		pixelFontMode: false,
 	}
+}
+
+func (s *State) GetPixelFontMode() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pixelFontMode
+}
+
+func (s *State) SetPixelFontMode(enabled bool) {
+	s.mu.Lock()
+	s.pixelFontMode = enabled
+	s.mu.Unlock()
 }
 
 func (s *State) GetLanguages() (source, target string) {
