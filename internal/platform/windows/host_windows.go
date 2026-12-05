@@ -58,7 +58,7 @@ func NewHost(initialSrc, initialDst string, initialHotkey platform.HotkeyChoice)
 		currentSrc:   initialSrc,
 		currentDst:   initialDst,
 		hotkeyChoice: initialHotkey,
-		statusText:   "就緒｜按住右 Ctrl 翻譯（Google 翻譯）",
+		statusText:   "就緒｜按住右 Ctrl 翻譯（Edge / Google 翻譯）",
 		ocrWorker:    newWinOCRWorker(),
 	}
 	h.setTargetVK(initialHotkey)

@@ -37,9 +37,9 @@ func NewGoogleTranslator() *GoogleTranslator {
 			},
 		},
 		endpoint:     "https://translate.googleapis.com/translate_a/single",
-		requestDelay: 350 * time.Millisecond,
-		maxChunkSize: 6,
-		maxChunkChar: 700,
+		requestDelay: 800 * time.Millisecond,
+		maxChunkSize: 15,
+		maxChunkChar: 1500,
 	}
 }
 

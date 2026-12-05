@@ -35,7 +35,7 @@ func main() {
 	initSrc, initDst := state.GetLanguages()
 	initHotkey := state.GetHotkey()
 
-	translator := translate.NewGoogleTranslator()
+	translator := translate.NewWindowsDefaultTranslator()
 	defer translator.Close()
 
 	host := winplat.NewHost(initSrc, initDst, initHotkey)
@@ -50,7 +50,7 @@ func main() {
 
 	updateStatus := func() {
 		src, dst := state.GetLanguages()
-		host.SetStatusText(fmt.Sprintf("就緒｜%s → %s（Google 翻譯）", src, dst))
+		host.SetStatusText(fmt.Sprintf("就緒｜%s → %s（Edge / Google 翻譯）", src, dst))
 	}
 
 	cbs := platform.AppCallbacks{
