@@ -57,3 +57,18 @@ const (
 	HotkeyRightOption HotkeyChoice = "ropt"
 	HotkeyRightCmd    HotkeyChoice = "rcmd"
 )
+
+// OCREngineChoice selects which local OCR backend to use.
+type OCREngineChoice string
+
+const (
+	OCREngineRapidOCR OCREngineChoice = "rapidocr" // PaddleOCR / RapidOCR (deep learning, best for games & pixel fonts)
+	OCREngineSystem   OCREngineChoice = "system"   // OS built-in OCR (Windows.Media.Ocr / Apple Vision)
+)
+
+// OCROptions passes runtime OCR parameters to ScreenOCR.
+type OCROptions struct {
+	SourceLang    string
+	PixelFontMode bool
+	Engine        OCREngineChoice
+}

@@ -138,10 +138,14 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter, d
 	startTime := time.Now()
 	srcLang, dstLang := p.state.GetLanguages()
 	pixelMode := p.state.GetPixelFontMode()
+	ocrEngine := p.state.GetOCREngine()
 
 	modeTag := ""
+	if ocrEngine == platform.OCREngineRapidOCR {
+		modeTag += "｜PaddleOCR"
+	}
 	if pixelMode {
-		modeTag = "｜像素強化"
+		modeTag += "｜像素強化"
 	}
 
 	// Immediate visual feedback (overlay has NSWindowSharingNone / WDA_EXCLUDEFROMCAPTURE so it won't pollute screenshots).
@@ -163,7 +167,11 @@ func (p *Pipeline) execute(ctx context.Context, myRunID uint64, autoHideAfter, d
 	}
 
 	// Step 1: Capture active display & run local OCR.
-	captureRes, err := p.ocr.CaptureAndRecognize(ctx, srcLang, pixelMode)
+	captureRes, err := p.ocr.CaptureAndRecognize(ctx, platform.OCROptions{
+		SourceLang:    srcLang,
+		PixelFontMode: pixelMode,
+		Engine:        ocrEngine,
+	})
 	<-p.ocrSem
 	if err != nil {
 		if errors.Is(err, context.Canceled) || !p.isStillCurrent(myRunID) {

@@ -20,12 +20,14 @@ import (
 
 // Manifest is published alongside release assets as version.json.
 type Manifest struct {
-	Commit        string `json:"commit"`
-	Tag           string `json:"tag"`
-	WindowsURL    string `json:"windows_url"`
-	WindowsSHA256 string `json:"windows_sha256"`
-	MacOSURL      string `json:"macos_url"`
-	MacOSSHA256   string `json:"macos_sha256"`
+	Commit                string `json:"commit"`
+	Tag                   string `json:"tag"`
+	WindowsURL            string `json:"windows_url"`
+	WindowsSHA256         string `json:"windows_sha256"`
+	MacOSURL              string `json:"macos_url"`
+	MacOSSHA256           string `json:"macos_sha256"`
+	RapidOCRWindowsURL    string `json:"rapidocr_windows_url,omitempty"`
+	RapidOCRWindowsSHA256 string `json:"rapidocr_windows_sha256,omitempty"`
 }
 
 // CheckResult describes whether a newer build is available.

@@ -213,7 +213,7 @@ func (h *Host) ActiveDisplay() platform.DisplayInfo {
 	}
 }
 
-func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixelFontMode bool) (*platform.CaptureOCRResult, error) {
+func (h *Host) CaptureAndRecognize(ctx context.Context, opts platform.OCROptions) (*platform.CaptureOCRResult, error) {
 	type ocrRes struct {
 		result *platform.CaptureOCRResult
 		err    error
@@ -221,11 +221,11 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixel
 
 	ch := make(chan ocrRes, 1)
 	go func() {
-		cLang := C.CString(sourceLang)
+		cLang := C.CString(opts.SourceLang)
 		defer C.free(unsafe.Pointer(cLang))
 
 		pm := C.int(0)
-		if pixelFontMode {
+		if opts.PixelFontMode {
 			pm = 1
 		}
 		raw := C.gt_capture_and_ocr(cLang, pm)

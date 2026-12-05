@@ -5,7 +5,7 @@ import "context"
 // ScreenOCR captures the active monitor (excluding the overlay itself) and performs local OCR.
 type ScreenOCR interface {
 	ActiveDisplay() DisplayInfo
-	CaptureAndRecognize(ctx context.Context, sourceLang string, pixelFontMode bool) (*CaptureOCRResult, error)
+	CaptureAndRecognize(ctx context.Context, opts OCROptions) (*CaptureOCRResult, error)
 }
 
 // OverlayRenderer manages the topmost, click-through, non-activating fullscreen overlay window.
@@ -31,6 +31,7 @@ type AppCallbacks struct {
 	OnTargetLangChanged    func(code string)
 	OnHotkeyChanged        func(choice HotkeyChoice)
 	OnPixelFontModeChanged func(enabled bool)
+	OnOCREngineChanged     func(engine OCREngineChoice)
 	OnTestScan             func()
 	OnCheckUpdate       func()
 	OnQuit              func()

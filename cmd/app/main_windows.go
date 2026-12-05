@@ -78,6 +78,10 @@ func main() {
 			state.SetPixelFontMode(enabled)
 			log.Printf("[config] pixel font mode -> %v", enabled)
 		},
+		OnOCREngineChanged: func(engine platform.OCREngineChoice) {
+			state.SetOCREngine(engine)
+			log.Printf("[config] ocr engine -> %s", engine)
+		},
 		OnTestScan: func() {
 			pipeline.RunTimedPreview(4 * time.Second)
 		},

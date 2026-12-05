@@ -50,11 +50,29 @@ jobs:
             -ldflags="-H windowsgui -s -w -X game-translator/internal/version.Commit=${SHORT_SHA} -X game-translator/internal/version.Tag=${TAG_NAME}" \
             -o dist/GameTranslator.exe ./cmd/app
           ls -lh dist/GameTranslator.exe
-      - name: Upload Windows artifact
+      - name: Package RapidOCR (PaddleOCR PP-OCRv4) ZIP bundle for Windows
+        run: |
+          set -euo pipefail
+          mkdir -p rapidocr-raw
+          curl -fSL --retry 3 \
+            "https://github.com/hiroi-sora/RapidOCR-json/releases/download/v0.2.0/RapidOCR-json_v0.2.0.7z" \
+            -o rapidocr.7z
+          7z x -y -orapidocr-raw rapidocr.7z >/dev/null
+          EXE_PATH="$(find rapidocr-raw -name 'RapidOCR-json.exe' | head -n 1)"
+          if [[ -z "${EXE_PATH}" ]]; then
+            echo "RapidOCR-json.exe not found in archive" >&2
+            exit 1
+          fi
+          ROOT_DIR="$(dirname "${EXE_PATH}")"
+          (cd "${ROOT_DIR}" && zip -rq "${GITHUB_WORKSPACE}/dist/rapidocr-windows-amd64.zip" .)
+          ls -lh dist/rapidocr-windows-amd64.zip
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: GameTranslator-windows-amd64
-          path: dist/GameTranslator.exe
+          path: |
+            dist/GameTranslator.exe
+            dist/rapidocr-windows-amd64.zip
           if-no-files-found: error
 
   build-macos:
@@ -94,7 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Windows artifact
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: GameTranslator-windows-amd64
@@ -117,6 +135,12 @@ jobs:
           fi
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           WIN_SHA="$(sha256sum release-assets/GameTranslator.exe | awk '{print $1}')"
+          RAPID_URL=""
+          RAPID_SHA=""
+          if [[ -f release-assets/rapidocr-windows-amd64.zip ]]; then
+            RAPID_URL="${BASE_URL}/rapidocr-windows-amd64.zip"
+            RAPID_SHA="$(sha256sum release-assets/rapidocr-windows-amd64.zip | awk '{print $1}')"
+          fi
           MAC_URL=""
           MAC_SHA=""
           if [[ -f release-assets/GameTranslator-macOS-arm64.zip ]]; then
@@ -129,6 +153,8 @@ jobs:
             "tag": "${TAG}",
             "windows_url": "${BASE_URL}/GameTranslator.exe",
             "windows_sha256": "${WIN_SHA}",
+            "rapidocr_windows_url": "${RAPID_URL}",
+            "rapidocr_windows_sha256": "${RAPID_SHA}",
             "macos_url": "${MAC_URL}",
             "macos_sha256": "${MAC_SHA}"
           }
@@ -159,9 +185,8 @@ jobs:
           else
             TAG="latest"
             TITLE="GameTranslator Latest (${SHORT_SHA})"
-            NOTES="$(printf '自動建置自 `main` 分支最新提交 `%s`\n\n- Commit: %s\n- 直接下載 Windows 版：`GameTranslator.exe`\n- 支援自動更新（內附 `version.json` SHA-256 校驗）\n' "${SHORT_SHA}" "${COMMIT_MSG}")"
+            NOTES="$(printf '自動建置自 `main` 分支最新提交 `%s`\n\n- Commit: %s\n- 直接下載 Windows 版：`GameTranslator.exe`（內建自動更新＋自動下載 PaddleOCR 深度學習離線 OCR）\n' "${SHORT_SHA}" "${COMMIT_MSG}")"
 
-            # Move the rolling `latest` tag to the current commit before updating release assets.
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -f "${TAG}" "${GITHUB_SHA}"

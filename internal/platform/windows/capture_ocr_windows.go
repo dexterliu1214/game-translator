@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -502,7 +503,7 @@ func (h *Host) ActiveDisplay() platform.DisplayInfo {
 	return getActiveMonitorDisplay()
 }
 
-func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixelFontMode bool) (*platform.CaptureOCRResult, error) {
+func (h *Host) CaptureAndRecognize(ctx context.Context, opts platform.OCROptions) (*platform.CaptureOCRResult, error) {
 	display := getActiveMonitorDisplay()
 	out := &platform.CaptureOCRResult{Display: display}
 
@@ -514,24 +515,74 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixel
 		return nil, ctx.Err()
 	}
 
+	useRapid := opts.Engine == platform.OCREngineRapidOCR
+	if useRapid && !h.rapidOCR.isInstalled() {
+		// Kick off background download once and seamlessly fall back to Windows built-in OCR in the meantime.
+		h.rapidOCR.ensureInstalledAsync(h.SetStatusText)
+		useRapid = false
+	}
+
 	ocrBuf := bgra
 	ocrW, ocrH := w, hPx
 	scaleX, scaleY := 1.0, 1.0
-	if pixelFontMode {
-		// Upscale & smooth pixel staircases + boost colored game text contrast while staying under Windows OCR's 4096px limit.
-		ocrBuf, ocrW, ocrH, scaleX, scaleY = core.EnhancePixelFontBGRA(bgra, w, hPx, 3840)
+	if opts.PixelFontMode {
+		maxDim := 3840
+		if useRapid {
+			// Keep RapidOCR fast (~150-250ms) while giving crisp 1.5x-2x detail on pixel fonts.
+			maxDim = 2560
+		}
+		ocrBuf, ocrW, ocrH, scaleX, scaleY = core.EnhancePixelFontBGRA(bgra, w, hPx, maxDim)
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 
+	// Primary: PaddleOCR / RapidOCR (deep learning, dramatically better on Minecraft & game fonts).
+	if useRapid {
+		type rapidRes struct {
+			boxes []platform.OCRBox
+			err   error
+		}
+		rch := make(chan rapidRes, 1)
+		go func() {
+			boxes, err := h.rapidOCR.recognizeBGRA(ctx, ocrBuf, ocrW, ocrH, opts.SourceLang)
+			rch <- rapidRes{boxes: boxes, err: err}
+		}()
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case r := <-rch:
+			if r.err == nil {
+				out.Boxes = make([]platform.OCRBox, 0, len(r.boxes))
+				for _, b := range r.boxes {
+					rc := platform.Rect{
+						X: b.Rect.X / scaleX,
+						Y: b.Rect.Y / scaleY,
+						W: b.Rect.W / scaleX,
+						H: b.Rect.H / scaleY,
+					}
+					out.Boxes = append(out.Boxes, platform.OCRBox{
+						Text:       b.Text,
+						Rect:       rc,
+						Confidence: b.Confidence,
+						BgColor:    sampleMedianBorderBGRA(bgra, w, hPx, rc),
+					})
+				}
+				return out, nil
+			}
+			log.Printf("[rapidocr] recognize failed (%v); falling back to Windows OCR", r.err)
+		}
+	}
+
+	// Fallback / System OCR: Windows 10/11 built-in Windows.Media.Ocr.
 	type ocrRes struct {
 		boxes []winOCRBoxJSON
 		err   error
 	}
 	ch := make(chan ocrRes, 1)
 	go func() {
-		boxes, err := h.ocrWorker.recognizeBGRA(ctx, ocrBuf, ocrW, ocrH, mapWinOCRLang(sourceLang))
+		boxes, err := h.ocrWorker.recognizeBGRA(ctx, ocrBuf, ocrW, ocrH, mapWinOCRLang(opts.SourceLang))
 		ch <- ocrRes{boxes: boxes, err: err}
 	}()
 
@@ -547,7 +598,6 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixel
 			if strings.TrimSpace(b.Text) == "" {
 				continue
 			}
-			// Map coordinates from enhanced OCR space back to original 1x monitor pixels.
 			rc := platform.Rect{
 				X: b.X / scaleX,
 				Y: b.Y / scaleY,
@@ -558,8 +608,7 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, sourceLang string, pixel
 				Text:       b.Text,
 				Rect:       rc,
 				Confidence: 0.95,
-				// Sample border color from the original color screenshot so overlay matches game UI.
-				BgColor: sampleMedianBorderBGRA(bgra, w, hPx, rc),
+				BgColor:    sampleMedianBorderBGRA(bgra, w, hPx, rc),
 			})
 		}
 		return out, nil

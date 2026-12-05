@@ -20,10 +20,12 @@ const (
 	menuIDHotkeyCtrl  = 3001
 	menuIDHotkeyAlt   = 3002
 	menuIDHotkeyWin   = 3003
-	menuIDTestScan    = 4001
-	menuIDQuit        = 4002
-	menuIDCheckUpdate = 4003
-	menuIDPixelFont   = 4004
+	menuIDTestScan      = 4001
+	menuIDQuit          = 4002
+	menuIDCheckUpdate   = 4003
+	menuIDPixelFont     = 4004
+	menuIDOCRRapidOCR   = 4010
+	menuIDOCRSystem     = 4011
 )
 
 var (
@@ -39,6 +41,7 @@ type Host struct {
 	currentDst    string
 	hotkeyChoice  platform.HotkeyChoice
 	pixelFontMode bool
+	ocrEngine     platform.OCREngineChoice
 	statusText    string
 
 	targetVK atomic.Uint32
@@ -53,6 +56,7 @@ type Host struct {
 	pendingState *overlayRenderState
 
 	ocrWorker *winOCRWorker
+	rapidOCR  *rapidOCRWorker
 }
 
 func NewHost(initialSrc, initialDst string, initialHotkey platform.HotkeyChoice) *Host {
@@ -60,8 +64,10 @@ func NewHost(initialSrc, initialDst string, initialHotkey platform.HotkeyChoice)
 		currentSrc:   initialSrc,
 		currentDst:   initialDst,
 		hotkeyChoice: initialHotkey,
-		statusText:   "就緒｜按住右 Ctrl 翻譯（Edge / Google 翻譯）",
+		ocrEngine:    platform.OCREngineRapidOCR,
+		statusText:   "就緒｜按住右 Ctrl 翻譯（PaddleOCR + Edge）",
 		ocrWorker:    newWinOCRWorker(),
+		rapidOCR:     newRapidOCRWorker(),
 	}
 	h.setTargetVK(initialHotkey)
 	return h
@@ -95,6 +101,7 @@ func (h *Host) Run(cbs platform.AppCallbacks) error {
 		}
 		activeHostMu.Unlock()
 		h.ocrWorker.close()
+		h.rapidOCR.close()
 	}()
 
 	h.hInstance, _, _ = procGetModuleHandleW.Call(0)
@@ -108,7 +115,8 @@ func (h *Host) Run(cbs platform.AppCallbacks) error {
 		return err
 	}
 
-	// Pre-warm Windows built-in WinRT OCR PowerShell worker silently in background.
+	// Auto-install PaddleOCR / RapidOCR once in background (and pre-warm Windows OCR as backup).
+	h.rapidOCR.ensureInstalledAsync(h.SetStatusText)
 	go func() {
 		h.ocrWorker.mu.Lock()
 		_ = h.ocrWorker.ensureStartedLocked()
@@ -293,6 +301,7 @@ func (h *Host) showTrayMenu() {
 	curDst := h.currentDst
 	curHK := h.hotkeyChoice
 	curPixel := h.pixelFontMode
+	curEngine := h.ocrEngine
 	status := h.statusText
 	h.mu.RUnlock()
 
@@ -347,6 +356,27 @@ func (h *Host) showTrayMenu() {
 		_, _, _ = procAppendMenuW.Call(hkMenu, flags, it.id, uintptr(unsafe.Pointer(utf16Ptr(it.label))))
 	}
 	_, _, _ = procAppendMenuW.Call(menu, mfPopup, hkMenu, uintptr(unsafe.Pointer(utf16Ptr("按住觸發熱鍵"))))
+
+	// OCR Engine submenu
+	ocrMenu, _, _ := procCreatePopupMenu.Call()
+	rapidLabel := "PaddleOCR / RapidOCR（遊戲與像素字推薦）"
+	if h.rapidOCR.isDownloading() {
+		rapidLabel = "PaddleOCR / RapidOCR（下載模型中...）"
+	} else if !h.rapidOCR.isInstalled() {
+		rapidLabel = "PaddleOCR / RapidOCR（點此下載啟用）"
+	}
+	rapidFlags := uintptr(mfString)
+	if curEngine == platform.OCREngineRapidOCR {
+		rapidFlags |= mfChecked
+	}
+	_, _, _ = procAppendMenuW.Call(ocrMenu, rapidFlags, menuIDOCRRapidOCR, uintptr(unsafe.Pointer(utf16Ptr(rapidLabel))))
+
+	sysFlags := uintptr(mfString)
+	if curEngine == platform.OCREngineSystem {
+		sysFlags |= mfChecked
+	}
+	_, _, _ = procAppendMenuW.Call(ocrMenu, sysFlags, menuIDOCRSystem, uintptr(unsafe.Pointer(utf16Ptr("Windows 系統內建 OCR（輕量免下載）"))))
+	_, _, _ = procAppendMenuW.Call(menu, mfPopup, ocrMenu, uintptr(unsafe.Pointer(utf16Ptr("OCR 辨識引擎"))))
 
 	pixelFlags := uintptr(mfString)
 	if curPixel {
@@ -410,6 +440,23 @@ func (h *Host) handleMenuCommand(id int) {
 		h.mu.Unlock()
 		if fn != nil {
 			fn(enabled)
+		}
+	case menuIDOCRRapidOCR:
+		h.mu.Lock()
+		h.ocrEngine = platform.OCREngineRapidOCR
+		fn := h.callbacks.OnOCREngineChanged
+		h.mu.Unlock()
+		h.rapidOCR.ensureInstalledAsync(h.SetStatusText)
+		if fn != nil {
+			fn(platform.OCREngineRapidOCR)
+		}
+	case menuIDOCRSystem:
+		h.mu.Lock()
+		h.ocrEngine = platform.OCREngineSystem
+		fn := h.callbacks.OnOCREngineChanged
+		h.mu.Unlock()
+		if fn != nil {
+			fn(platform.OCREngineSystem)
 		}
 	case menuIDTestScan:
 		h.mu.RLock()

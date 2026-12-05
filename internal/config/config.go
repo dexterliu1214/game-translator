@@ -1,6 +1,7 @@
 package config
 
 import (
+	"runtime"
 	"sync"
 
 	"game-translator/internal/platform"
@@ -39,15 +40,34 @@ type State struct {
 	targetLang    string
 	hotkey        platform.HotkeyChoice
 	pixelFontMode bool
+	ocrEngine     platform.OCREngineChoice
 }
 
 func NewDefaultState() *State {
+	defaultEngine := platform.OCREngineSystem
+	if runtime.GOOS == "windows" {
+		// Default to PaddleOCR / RapidOCR on Windows for superior game & pixel-font recognition.
+		defaultEngine = platform.OCREngineRapidOCR
+	}
 	return &State{
 		sourceLang:    "en",
 		targetLang:    "zh-Hant",
 		hotkey:        platform.HotkeyRightCtrl,
 		pixelFontMode: false,
+		ocrEngine:     defaultEngine,
 	}
+}
+
+func (s *State) GetOCREngine() platform.OCREngineChoice {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ocrEngine
+}
+
+func (s *State) SetOCREngine(engine platform.OCREngineChoice) {
+	s.mu.Lock()
+	s.ocrEngine = engine
+	s.mu.Unlock()
 }
 
 func (s *State) GetPixelFontMode() bool {
