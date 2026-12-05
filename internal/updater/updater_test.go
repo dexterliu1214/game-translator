@@ -36,6 +36,7 @@ func TestCheckAndDownloadVerify(t *testing.T) {
 	u := &Updater{
 		manifestURL:   "https://mock.local/version.json",
 		currentCommit: "1111111",
+		goos:          "windows",
 		client: &http.Client{
 			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/version.json" {

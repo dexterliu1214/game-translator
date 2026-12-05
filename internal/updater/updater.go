@@ -40,6 +40,7 @@ type Updater struct {
 	client        *http.Client
 	manifestURL   string
 	currentCommit string
+	goos          string
 }
 
 func New() *Updater {
@@ -49,6 +50,7 @@ func New() *Updater {
 		},
 		manifestURL:   version.ManifestURL,
 		currentCommit: version.Commit,
+		goos:          runtime.GOOS,
 	}
 }
 
@@ -80,7 +82,11 @@ func (u *Updater) Check(ctx context.Context) (*CheckResult, error) {
 		return nil, fmt.Errorf("解析更新資訊失敗: %w", err)
 	}
 
-	dlURL, sha := assetForOS(&m, runtime.GOOS)
+	targetOS := u.goos
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
+	dlURL, sha := assetForOS(&m, targetOS)
 	if dlURL == "" {
 		return &CheckResult{Available: false, Manifest: &m}, nil
 	}
