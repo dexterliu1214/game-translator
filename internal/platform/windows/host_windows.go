@@ -28,9 +28,10 @@ const (
 	menuIDOCRSystem     = 4011
 
 	// PaddleOCR / RapidOCR tuning submenu IDs
-	menuIDRapidModelAuto  = 4101
-	menuIDRapidModelV4CH  = 4102
-	menuIDRapidSideOrig   = 4111
+	menuIDRapidModelAuto   = 4101
+	menuIDRapidModelV4CH   = 4102
+	menuIDRapidModelServer = 4103
+	menuIDRapidSideOrig    = 4111
 	menuIDRapidSide2048   = 4112
 	menuIDRapidSide1280   = 4113
 	menuIDRapidBox015     = 4121
@@ -134,8 +135,11 @@ func (h *Host) Run(cbs platform.AppCallbacks) error {
 		return err
 	}
 
-	// Auto-install PaddleOCR / RapidOCR once in background (and pre-warm Windows OCR as backup).
+	// Auto-install PaddleOCR / RapidOCR once in background (and Server model if selected).
 	h.rapidOCR.ensureInstalledAsync(h.SetStatusText)
+	if h.rapidParams.ModelProfile == "ppocrv4_server" {
+		h.rapidOCR.ensureServerModelAsync(h.SetStatusText)
+	}
 	go func() {
 		h.ocrWorker.mu.Lock()
 		_ = h.ocrWorker.ensureStartedLocked()
@@ -410,8 +414,15 @@ func (h *Host) showTrayMenu() {
 	}
 
 	modelMenu, _, _ := procCreatePopupMenu.Call()
-	appendCheck(modelMenu, menuIDRapidModelAuto, "依來源語言自動（預設）", curRapid.ModelProfile != "ppocrv4_ch")
-	appendCheck(modelMenu, menuIDRapidModelV4CH, "中英混合 PP-OCRv4（英文像素字推薦測試）", curRapid.ModelProfile == "ppocrv4_ch")
+	appendCheck(modelMenu, menuIDRapidModelAuto, "依來源語言自動（輕量 Mobile）", curRapid.ModelProfile != "ppocrv4_ch" && curRapid.ModelProfile != "ppocrv4_server")
+	appendCheck(modelMenu, menuIDRapidModelV4CH, "中英混合 PP-OCRv4 Mobile（快速）", curRapid.ModelProfile == "ppocrv4_ch")
+	serverLabel := "中英混合 PP-OCRv4 Server（高精度 90MB，自動下載）"
+	if h.rapidOCR.isServerModelDownloading() {
+		serverLabel = "中英混合 PP-OCRv4 Server（下載中...）"
+	} else if h.rapidOCR.isServerModelInstalled() {
+		serverLabel = "中英混合 PP-OCRv4 Server（高精度，已安裝）"
+	}
+	appendCheck(modelMenu, menuIDRapidModelServer, serverLabel, curRapid.ModelProfile == "ppocrv4_server")
 	_, _, _ = procAppendMenuW.Call(tuneMenu, mfPopup, modelMenu, uintptr(unsafe.Pointer(utf16Ptr("辨識模型組"))))
 
 	sideMenu, _, _ := procCreatePopupMenu.Call()
@@ -520,6 +531,9 @@ func (h *Host) handleMenuCommand(id int) {
 		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.ModelProfile = "auto" })
 	case menuIDRapidModelV4CH:
 		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.ModelProfile = "ppocrv4_ch" })
+	case menuIDRapidModelServer:
+		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.ModelProfile = "ppocrv4_server" })
+		h.rapidOCR.ensureServerModelAsync(h.SetStatusText)
 	case menuIDRapidSideOrig:
 		h.updateRapidParams(func(p *platform.RapidOCRParams) { p.MaxSideLen = 0 })
 	case menuIDRapidSide2048:

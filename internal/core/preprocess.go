@@ -204,6 +204,97 @@ func EnhancePixelFontBGRA(bgra []byte, w, h, maxDim int) (out []byte, outW, outH
 	return out, outW, outH, scaleX, scaleY
 }
 
+// UpscaleColorBGRA performs a fast multi-core full-color 2x bilinear upscale (capped at maxDim).
+// Designed for deep-learning RGB OCR models (PaddleOCR / RapidOCR) so tiny pixel fonts (e.g. Minecraft 14px)
+// become smooth 28px strokes while preserving full RGB color separation against textured game backgrounds.
+func UpscaleColorBGRA(bgra []byte, w, h, maxDim int) (out []byte, outW, outH int, scaleX, scaleY float64) {
+	if w <= 0 || h <= 0 || len(bgra) < w*h*4 {
+		return bgra, w, h, 1.0, 1.0
+	}
+	if maxDim <= 0 {
+		maxDim = 3200
+	}
+
+	scale := 2.0
+	if int(math.Round(float64(w)*scale)) > maxDim {
+		scale = float64(maxDim) / float64(w)
+	}
+	if int(math.Round(float64(h)*scale)) > maxDim {
+		scale = float64(maxDim) / float64(h)
+	}
+	if scale <= 1.01 {
+		return bgra, w, h, 1.0, 1.0
+	}
+
+	outW = int(math.Round(float64(w) * scale))
+	outH = int(math.Round(float64(h) * scale))
+	scaleX = float64(outW) / float64(w)
+	scaleY = float64(outH) / float64(h)
+
+	workers := runtime.NumCPU()
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 16 {
+		workers = 16
+	}
+
+	out = make([]byte, outW*outH*4)
+	invScaleX := float64(w) / float64(outW)
+	invScaleY := float64(h) / float64(outH)
+
+	parallelRows(outH, workers, func(y0, y1 int) {
+		for dy := y0; dy < y1; dy++ {
+			sy := (float64(dy)+0.5)*invScaleY - 0.5
+			if sy < 0 {
+				sy = 0
+			}
+			iy0 := int(sy)
+			iy1 := iy0 + 1
+			if iy1 >= h {
+				iy1 = h - 1
+			}
+			fy := sy - float64(iy0)
+			wy1 := int(math.Round(fy * 256.0))
+			wy0 := 256 - wy1
+
+			row0 := iy0 * w * 4
+			row1 := iy1 * w * 4
+			dstOff := dy * outW * 4
+
+			for dx := 0; dx < outW; dx++ {
+				sx := (float64(dx)+0.5)*invScaleX - 0.5
+				if sx < 0 {
+					sx = 0
+				}
+				ix0 := int(sx)
+				ix1 := ix0 + 1
+				if ix1 >= w {
+					ix1 = w - 1
+				}
+				fx := sx - float64(ix0)
+				wx1 := int(math.Round(fx * 256.0))
+				wx0 := 256 - wx1
+
+				o00 := row0 + ix0*4
+				o10 := row0 + ix1*4
+				o01 := row1 + ix0*4
+				o11 := row1 + ix1*4
+
+				for c := 0; c < 3; c++ {
+					top := int(bgra[o00+c])*wx0 + int(bgra[o10+c])*wx1
+					bot := int(bgra[o01+c])*wx0 + int(bgra[o11+c])*wx1
+					out[dstOff+c] = uint8((top*wy0 + bot*wy1 + 32768) >> 16)
+				}
+				out[dstOff+3] = 255
+				dstOff += 4
+			}
+		}
+	})
+
+	return out, outW, outH, scaleX, scaleY
+}
+
 func parallelRows(height, workers int, fn func(y0, y1 int)) {
 	if workers <= 1 || height < workers*4 {
 		fn(0, height)

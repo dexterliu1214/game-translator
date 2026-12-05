@@ -106,7 +106,7 @@ func GroupOCRBoxes(boxes []platform.OCRBox, sourceLang string) []TextGroup {
 			R: uint8(math.Round(cl.sumR / n)),
 			G: uint8(math.Round(cl.sumG / n)),
 			B: uint8(math.Round(cl.sumB / n)),
-			A: 235,
+			A: 248,
 		}
 		joined := joinLines(cl.lines, sourceLang)
 		result = append(result, TextGroup{
@@ -120,38 +120,34 @@ func GroupOCRBoxes(boxes []platform.OCRBox, sourceLang string) []TextGroup {
 }
 
 func canMergeLines(clusterRect, lastLine, nextLine platform.Rect, avgLineH float64) bool {
-	// Font height must be reasonably similar (avoid merging giant headers with small body text).
+	// Font height must closely match (avoid merging headers with body lines or tooltips).
 	hRatio := nextLine.H / avgLineH
-	if hRatio < 0.62 || hRatio > 1.62 {
+	if hRatio < 0.78 || hRatio > 1.28 {
 		return false
 	}
 
-	// Vertical proximity: nextLine should sit right below clusterRect (or slightly overlap).
-	vGap := nextLine.Y - (clusterRect.Y + clusterRect.H)
-	if vGap < -avgLineH*0.35 || vGap > avgLineH*0.85 {
+	// Only merge true wrapped multi-word prose lines, not short independent UI labels/buttons/enchantments.
+	if lastLine.W < avgLineH*8.0 {
 		return false
 	}
 
-	// Horizontal overlap or alignment check (left-aligned or center-aligned paragraph).
+	// Tight vertical spacing: nextLine sits directly below lastLine without overlapping heavily.
+	vGap := nextLine.Y - (lastLine.Y + lastLine.H)
+	if vGap < -avgLineH*0.15 || vGap > avgLineH*0.45 {
+		return false
+	}
+
+	// Strict left-margin alignment (avoids merging stacked centered menu buttons or misaligned columns).
+	if math.Abs(clusterRect.X-nextLine.X) > avgLineH*0.85 {
+		return false
+	}
+
+	// Ensure meaningful horizontal overlap.
 	overlapLeft := math.Max(clusterRect.X, nextLine.X)
 	overlapRight := math.Min(clusterRect.X+clusterRect.W, nextLine.X+nextLine.W)
 	overlap := overlapRight - overlapLeft
 	minW := math.Min(clusterRect.W, nextLine.W)
-
-	leftAligned := math.Abs(clusterRect.X-nextLine.X) <= avgLineH*1.5
-	centerCluster := clusterRect.X + clusterRect.W/2
-	centerNext := nextLine.X + nextLine.W/2
-	centerAligned := math.Abs(centerCluster-centerNext) <= avgLineH*2.2
-
-	// Also ensure there isn't a huge horizontal gap between the last line and next line.
-	if overlap >= minW*0.25 {
-		return true
-	}
-	if overlap > 0 && (leftAligned || centerAligned) {
-		return true
-	}
-	_ = lastLine
-	return false
+	return overlap >= minW*0.35
 }
 
 func unionRect(a, b platform.Rect) platform.Rect {

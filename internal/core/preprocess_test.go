@@ -43,4 +43,14 @@ func TestEnhancePixelFontBGRAContrastAndBounds(t *testing.T) {
 	if capW > 3840 || capH > 3840 {
 		t.Fatalf("expected capped dimensions <= 3840, got %dx%d", capW, capH)
 	}
+
+	// Verify full-color 2x upscale preserves RGB colors.
+	cOut, cW, cH, csx, csy := UpscaleColorBGRA(bgra, w, h, 3200)
+	if cW != 200 || cH != 100 || csx != 2.0 || csy != 2.0 {
+		t.Fatalf("expected 2x color upscale (200x100), got %dx%d", cW, cH)
+	}
+	centerOff := (50*cW + 100) * 4
+	if cOut[centerOff] < 240 || cOut[centerOff+2] > 100 {
+		t.Fatalf("expected preserved blue channel (B>240, R<100), got B=%d G=%d R=%d", cOut[centerOff], cOut[centerOff+1], cOut[centerOff+2])
+	}
 }

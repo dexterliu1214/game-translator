@@ -30,7 +30,12 @@ import (
 	"game-translator/internal/version"
 )
 
-const defaultRapidOCRZipURL = "https://github.com/" + version.GitHubRepo + "/releases/latest/download/rapidocr-windows-amd64.zip"
+const (
+	defaultRapidOCRZipURL  = "https://github.com/" + version.GitHubRepo + "/releases/latest/download/rapidocr-windows-amd64.zip"
+	ppOCRv4ServerRecURL    = "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_server_infer.onnx"
+	ppOCRv4ServerRecFile   = "ch_PP-OCRv4_rec_server_infer.onnx"
+	ppOCRv4ServerConfigTxt = "config_server_v4.txt"
+)
 
 type rapidOCRWorker struct {
 	mu           sync.Mutex
@@ -39,10 +44,11 @@ type rapidOCRWorker struct {
 	cmd          *execCmdHandle
 	activeConfig string
 
-	downloading atomic.Bool
-	installed   atomic.Bool
-	lastErrMu   sync.Mutex
-	lastErr     string
+	downloading       atomic.Bool
+	installed         atomic.Bool
+	downloadingServer atomic.Bool
+	lastErrMu         sync.Mutex
+	lastErr           string
 }
 
 type execCmdHandle struct {
@@ -103,6 +109,143 @@ func (w *rapidOCRWorker) isInstalled() bool {
 
 func (w *rapidOCRWorker) isDownloading() bool {
 	return w.downloading.Load()
+}
+
+func (w *rapidOCRWorker) isServerModelInstalled() bool {
+	exePath, ok := w.findExePath()
+	if !ok {
+		return false
+	}
+	modelPath := filepath.Join(filepath.Dir(exePath), "models", ppOCRv4ServerRecFile)
+	st, err := os.Stat(modelPath)
+	return err == nil && !st.IsDir() && st.Size() > 10*1024*1024
+}
+
+func (w *rapidOCRWorker) isServerModelDownloading() bool {
+	return w.downloadingServer.Load()
+}
+
+// ensureServerModelAsync downloads the high-accuracy PP-OCRv4 Server recognition model (~90MB)
+// once into rapidocr/models/ and writes config_server_v4.txt derived from config_chinese.txt.
+func (w *rapidOCRWorker) ensureServerModelAsync(onStatus func(msg string)) {
+	if w.isServerModelInstalled() {
+		return
+	}
+	if !w.downloadingServer.CompareAndSwap(false, true) {
+		return
+	}
+
+	go func() {
+		defer w.downloadingServer.Store(false)
+
+		// Wait up to 3 minutes if base RapidOCR bundle is still downloading.
+		for i := 0; i < 180 && !w.isInstalled(); i++ {
+			if !w.isDownloading() {
+				w.ensureInstalledAsync(onStatus)
+			}
+			time.Sleep(1 * time.Second)
+		}
+		exePath, ok := w.findExePath()
+		if !ok {
+			if onStatus != nil {
+				onStatus("PP-OCRv4 Server 下載失敗：尚未安裝 RapidOCR 基礎套件")
+			}
+			return
+		}
+
+		modelsDir := filepath.Join(filepath.Dir(exePath), "models")
+		dstPath := filepath.Join(modelsDir, ppOCRv4ServerRecFile)
+
+		if onStatus != nil {
+			onStatus("正在下載 PP-OCRv4 Server 高精度模型（約 90MB）...")
+		}
+		log.Printf("[rapidocr] downloading PP-OCRv4 server rec model to %s", dstPath)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+
+		client := &http.Client{Timeout: 10 * time.Minute}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ppOCRv4ServerRecURL, nil)
+		if err != nil {
+			return
+		}
+		req.Header.Set("User-Agent", "GameTranslator/"+version.Commit)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("[rapidocr] server model download error: %v", err)
+			if onStatus != nil {
+				onStatus("PP-OCRv4 Server 下載失敗（暫用 Mobile 版）")
+			}
+			return
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			log.Printf("[rapidocr] server model HTTP %d", resp.StatusCode)
+			if onStatus != nil {
+				onStatus(fmt.Sprintf("PP-OCRv4 Server 下載失敗 (HTTP %d)", resp.StatusCode))
+			}
+			return
+		}
+
+		tmpPath := dstPath + ".tmp"
+		f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+		if err != nil {
+			return
+		}
+		n, copyErr := io.Copy(f, resp.Body)
+		closeErr := f.Close()
+		if copyErr != nil || closeErr != nil || n < 10*1024*1024 {
+			_ = os.Remove(tmpPath)
+			if onStatus != nil {
+				onStatus("PP-OCRv4 Server 寫入失敗（暫用 Mobile 版）")
+			}
+			return
+		}
+		if err := os.Rename(tmpPath, dstPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return
+		}
+
+		if err := writeServerConfigFile(modelsDir); err != nil {
+			log.Printf("[rapidocr] write server config failed: %v", err)
+		}
+
+		log.Printf("[rapidocr] PP-OCRv4 server model installed (%d bytes)", n)
+		if onStatus != nil {
+			onStatus("就緒｜PP-OCRv4 Server 高精度模型已啟用")
+		}
+	}()
+}
+
+// writeServerConfigFile derives models/config_server_v4.txt from models/config_chinese.txt
+// replacing only the rec_model filename with ch_PP-OCRv4_rec_server_infer.onnx.
+func writeServerConfigFile(modelsDir string) error {
+	baseCfg := filepath.Join(modelsDir, "config_chinese.txt")
+	data, err := os.ReadFile(baseCfg)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	replaced := false
+	for i, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "rec ") || strings.HasPrefix(trim, "rec=") || strings.Contains(trim, "_rec_") {
+			if idx := strings.Index(line, "="); idx >= 0 {
+				lines[i] = line[:idx+1] + ppOCRv4ServerRecFile
+				replaced = true
+			} else if fields := strings.Fields(line); len(fields) >= 2 && strings.HasPrefix(fields[0], "rec") {
+				lines[i] = fields[0] + " " + ppOCRv4ServerRecFile
+				replaced = true
+			}
+		}
+	}
+	if !replaced {
+		lines = append(lines, "rec="+ppOCRv4ServerRecFile)
+	}
+	outPath := filepath.Join(modelsDir, ppOCRv4ServerConfigTxt)
+	return os.WriteFile(outPath, []byte(strings.Join(lines, "\n")), 0644)
 }
 
 // ensureInstalledAsync downloads and extracts RapidOCR-json + PP-OCRv4 models once in the background.
@@ -296,7 +439,25 @@ func findConfigFile(modelsDir, sourceLang, modelProfile string) string {
 		return ""
 	}
 
-	// Optional override: force PP-OCRv4 Chinese+English model (often outperforms older en PP-OCRv3 on pixel/game fonts).
+	// High-accuracy PP-OCRv4 Server recognition model (90MB PPHGNetV2) if downloaded.
+	if modelProfile == "ppocrv4_server" {
+		serverOnnx := filepath.Join(modelsDir, ppOCRv4ServerRecFile)
+		if st, err := os.Stat(serverOnnx); err == nil && !st.IsDir() && st.Size() > 10*1024*1024 {
+			serverCfg := filepath.Join(modelsDir, ppOCRv4ServerConfigTxt)
+			if _, err := os.Stat(serverCfg); err != nil {
+				_ = writeServerConfigFile(modelsDir)
+			}
+			if _, err := os.Stat(serverCfg); err == nil {
+				return filepath.Join("models", ppOCRv4ServerConfigTxt)
+			}
+		}
+		// Fallback to Mobile PP-OCRv4 while Server model is downloading.
+		if p := pick("config_chinese.txt", "chinese"); p != "" {
+			return p
+		}
+	}
+
+	// Optional override: force PP-OCRv4 Chinese+English Mobile model.
 	if modelProfile == "ppocrv4_ch" {
 		if p := pick("config_chinese.txt", "chinese"); p != "" {
 			return p
@@ -366,7 +527,7 @@ func (w *rapidOCRWorker) ensureStartedLocked(sourceLang string, params platform.
 		"--models=models",
 		"--ensureAscii=1",
 		fmt.Sprintf("--numThread=%d", threads),
-		"--padding=50",
+		"--padding=0",
 		fmt.Sprintf("--maxSideLen=%d", params.MaxSideLen),
 		"--doAngle=false",
 		fmt.Sprintf("--boxThresh=%.2f", params.BoxThresh),

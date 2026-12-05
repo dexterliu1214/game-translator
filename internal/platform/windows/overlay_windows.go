@@ -96,9 +96,9 @@ func (h *Host) renderOverlayOnUIThread(st overlayRenderState) {
 		availW := maxInt(16, bw-innerPadX*2)
 		availH := maxInt(14, bh-innerPadY*2)
 
-		// Auto-fit font size inside the text box.
-		startSize := clampInt(int(math.Round(it.Rect.H*0.72)), 13, 30)
-		chosenSize := 12
+		// Auto-fit font size inside the exact original text box (shrink down to 10px before expanding).
+		startSize := clampInt(int(math.Round(it.Rect.H*0.76)), 11, 28)
+		chosenSize := 10
 		measuredH := availH
 		u16Text, _ := syscall.UTF16FromString(it.Text)
 		textLen := len(u16Text) - 1
@@ -106,7 +106,7 @@ func (h *Host) renderOverlayOnUIThread(st overlayRenderState) {
 			continue
 		}
 
-		for sz := startSize; sz >= 12; sz -= 2 {
+		for sz := startSize; sz >= 10; sz -= 1 {
 			hFont := createUIFont(sz, fwMedium, fontFace)
 			if hFont == 0 {
 				continue
@@ -130,9 +130,10 @@ func (h *Host) renderOverlayOnUIThread(st overlayRenderState) {
 			}
 		}
 
+		// Keep box tightly locked to original text position (allow only minimal vertical expansion).
 		neededH := measuredH + innerPadY*2
 		if neededH > bh {
-			expanded := minInt(neededH, bh+40)
+			expanded := minInt(neededH, bh+10)
 			if by+expanded <= hPx-2 {
 				bh = expanded
 			}
@@ -172,7 +173,7 @@ func (h *Host) renderOverlayOnUIThread(st overlayRenderState) {
 
 		alpha := it.BgColor.A
 		if alpha == 0 {
-			alpha = 235
+			alpha = 248
 		}
 		pills = append(pills, drawnPill{x: bx, y: by, w: bw, h: bh, radius: 6.0, alpha: alpha})
 	}

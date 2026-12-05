@@ -526,12 +526,12 @@ func (h *Host) CaptureAndRecognize(ctx context.Context, opts platform.OCROptions
 	ocrW, ocrH := w, hPx
 	scaleX, scaleY := 1.0, 1.0
 	if opts.PixelFontMode {
-		maxDim := 3840
 		if useRapid {
-			// Keep RapidOCR fast (~150-250ms) while giving crisp 1.5x-2x detail on pixel fonts.
-			maxDim = 2560
+			// Full-color 2x bilinear upscale preserves RGB cues for PaddleOCR's CNN while smoothing 14px pixel staircases.
+			ocrBuf, ocrW, ocrH, scaleX, scaleY = core.UpscaleColorBGRA(bgra, w, hPx, 3200)
+		} else {
+			ocrBuf, ocrW, ocrH, scaleX, scaleY = core.EnhancePixelFontBGRA(bgra, w, hPx, 3840)
 		}
-		ocrBuf, ocrW, ocrH, scaleX, scaleY = core.EnhancePixelFontBGRA(bgra, w, hPx, maxDim)
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
