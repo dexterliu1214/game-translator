@@ -1,0 +1,141 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Go Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Run tests
+        run: go test -v ./internal/core/... ./internal/config/... ./internal/translate/...
+
+  build-windows:
+    name: Build Windows (amd64)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Cross-compile GameTranslator.exe
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
+            -ldflags="-H windowsgui -s -w" \
+            -o dist/GameTranslator.exe ./cmd/app
+          ls -lh dist/GameTranslator.exe
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTranslator-windows-amd64
+          path: dist/GameTranslator.exe
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (arm64)
+    needs: test
+    runs-on: macos-26
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Build GameTranslator.app
+        run: |
+          make GO=go build-macos
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent build/GameTranslator.app dist/GameTranslator-macOS-arm64.zip
+          ls -lh dist/GameTranslator-macOS-arm64.zip
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTranslator-macos-arm64
+          path: dist/GameTranslator-macOS-arm64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [test, build-windows, build-macos]
+    if: ${{ always() && needs.test.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: GameTranslator-windows-amd64
+          path: release-assets
+
+      - name: Download macOS artifact (if built)
+        if: ${{ needs.build-macos.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: GameTranslator-macos-arm64
+          path: release-assets
+
+      - name: Create or update Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="GameTranslator ${TAG}"
+            NOTES="Release ${TAG} (${SHORT_SHA}): ${COMMIT_MSG}"
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" release-assets/* --clobber
+              gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}"
+            else
+              gh release create "${TAG}" release-assets/* \
+                --title "${TITLE}" \
+                --notes "${NOTES}" \
+                --latest
+            fi
+          else
+            TAG="latest"
+            TITLE="GameTranslator Latest (${SHORT_SHA})"
+            NOTES="$(printf '自動建置自 `main` 分支最新提交 `%s`\n\n- Commit: %s\n- 直接下載 Windows 版：`GameTranslator.exe`\n' "${SHORT_SHA}" "${COMMIT_MSG}")"
+
+            # Move the rolling `latest` tag to the current commit before updating release assets.
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "${TAG}" "${GITHUB_SHA}"
+            git push origin "refs/tags/${TAG}" --force
+
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" release-assets/* --clobber
+              gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}" --latest
+            else
+              gh release create "${TAG}" release-assets/* \
+                --title "${TITLE}" \
+                --notes "${NOTES}" \
+                --latest
+            fi
+          fi

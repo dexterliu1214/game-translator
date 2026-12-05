@@ -1,0 +1,59 @@
+package platform
+
+// Rect represents a rectangle in logical screen points with top-left origin
+// relative to the target display.
+type Rect struct {
+	X float64
+	Y float64
+	W float64
+	H float64
+}
+
+// Color represents an RGBA color (0..255).
+type Color struct {
+	R uint8
+	G uint8
+	B uint8
+	A uint8
+}
+
+// DisplayInfo describes the target monitor in OS global logical coordinates.
+type DisplayInfo struct {
+	DisplayID uint32
+	FrameX    float64
+	FrameY    float64
+	Width     float64
+	Height    float64
+	Scale     float64
+}
+
+// OCRBox represents a single OCR-detected text line and its sampled surrounding background color.
+type OCRBox struct {
+	Text       string
+	Rect       Rect
+	Confidence float32
+	BgColor    Color
+}
+
+// CaptureOCRResult holds the target display geometry and all OCR text lines found on it.
+type CaptureOCRResult struct {
+	Display DisplayInfo
+	Boxes   []OCRBox
+}
+
+// OverlayItem represents one translated text block ready to render over original text.
+type OverlayItem struct {
+	Rect      Rect
+	Text      string
+	BgColor   Color
+	TextColor Color
+}
+
+// HotkeyChoice defines selectable hold-to-translate modifier keys.
+type HotkeyChoice string
+
+const (
+	HotkeyRightCtrl   HotkeyChoice = "rctrl"
+	HotkeyRightOption HotkeyChoice = "ropt"
+	HotkeyRightCmd    HotkeyChoice = "rcmd"
+)

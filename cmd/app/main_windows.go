@@ -1,0 +1,84 @@
+//go:build windows
+
+package main
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"game-translator/internal/config"
+	"game-translator/internal/core"
+	"game-translator/internal/platform"
+	winplat "game-translator/internal/platform/windows"
+	"game-translator/internal/translate"
+)
+
+func init() {
+	// Win32 message loop & WH_KEYBOARD_LL hook must stay pinned to the main OS thread.
+	runtime.LockOSThread()
+}
+
+func main() {
+	logPath := filepath.Join(os.TempDir(), "game-translator.log")
+	if logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+		log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+		defer logFile.Close()
+	}
+	log.Println("[app] starting GameTranslator (Windows)")
+
+	state := config.NewDefaultState()
+	initSrc, initDst := state.GetLanguages()
+	initHotkey := state.GetHotkey()
+
+	translator := translate.NewGoogleTranslator()
+	defer translator.Close()
+
+	host := winplat.NewHost(initSrc, initDst, initHotkey)
+	pipeline := core.NewPipeline(state, host, translator, host)
+
+	updateStatus := func() {
+		src, dst := state.GetLanguages()
+		host.SetStatusText(fmt.Sprintf("就緒｜%s → %s（Google 翻譯）", src, dst))
+	}
+
+	cbs := platform.AppCallbacks{
+		OnHotkeyDown: func() {
+			pipeline.StartHold()
+		},
+		OnHotkeyUp: func() {
+			pipeline.EndHold()
+		},
+		OnSourceLangChanged: func(code string) {
+			state.SetSourceLang(code)
+			log.Printf("[config] source language -> %s", code)
+			updateStatus()
+		},
+		OnTargetLangChanged: func(code string) {
+			state.SetTargetLang(code)
+			log.Printf("[config] target language -> %s", code)
+			updateStatus()
+		},
+		OnHotkeyChanged: func(choice platform.HotkeyChoice) {
+			state.SetHotkey(choice)
+			log.Printf("[config] trigger hotkey -> %s", choice)
+		},
+		OnTestScan: func() {
+			pipeline.RunTimedPreview(4 * time.Second)
+		},
+		OnQuit: func() {
+			pipeline.EndHold()
+			_ = translator.Close()
+		},
+	}
+
+	updateStatus()
+
+	if err := host.Run(cbs); err != nil {
+		log.Fatalf("app error: %v", err)
+	}
+}
